@@ -1,0 +1,7 @@
+{
+  "student_source_groups": ["Lectures", "Resources", "Textbooks"],
+  "lecture_topics": ["Course organisation", "Introduction", "Intelligent agents", "Search", "Beyond classical search", "Adversarial search", "Constraint satisfaction", "Logical agents", "First-order logic", "First-order inference"],
+  "textbook_source": "Textbooks/artificial intelligence a modern approach.pdf",
+  "textbook_student_chapters": [1, 11],
+  "held_out_chapters": {"4": "validation", "8": "test"}
+}

@@ -15,7 +15,7 @@ from typing import List
 
 from rag_ingestion.generation.context_builder import ContextBuilder, BuiltContext
 from rag_ingestion.retrieval.retriever import RetrievalResult
-from rag_ingestion import config
+from rag_ingestion.core import config
 
 
 def _make_result(
@@ -36,6 +36,7 @@ def _make_result(
     result.score = score
     result.atomic = (chunk_type != "text")
     result.image_path = None
+    result.metadata = {}
     return result
 
 
@@ -135,8 +136,8 @@ def test_budget_exact_fit():
     # Use a very small budget
     builder = ContextBuilder(max_tokens=200)
     # Short content
-    short = "Short."
-    results = [_make_result(f"c{i}", short, score=1.0 - i * 0.1) for i in range(3)]
+    texts = ["First item.", "Another example.", "Third passage."]
+    results = [_make_result(f"c{i}", text, score=1.0 - i * 0.1) for i, text in enumerate(texts)]
     ctx = builder.build(results)
     # All three should fit in 200 tokens
     assert len(ctx.sources) == 3

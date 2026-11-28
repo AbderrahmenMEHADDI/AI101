@@ -6,12 +6,10 @@ __pycache__/
 dist/
 build/
 *.egg
-
 # Virtual environments
 .venv/
 venv/
 env/
-
 # Frontend / Node
 node_modules/
 .next/
@@ -54,6 +52,7 @@ Thumbs.db
 
 # Data outputs (regenerable)
 data/preprocessing/outputs/
+/temp/
 
 # Secrets & Environment variables
 .env

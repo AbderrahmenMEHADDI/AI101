@@ -20,7 +20,7 @@ from typing import List, Optional
 
 import tiktoken
 
-from .. import config
+from ..core import config
 from ..retrieval.retriever import RetrievalResult
 
 logger = logging.getLogger(__name__)
@@ -48,6 +48,7 @@ class ContextSource:
     content: str
     image_path: Optional[str] = None
     token_count: int = 0
+    location: Optional[str] = None
 
 
 @dataclass
@@ -146,6 +147,7 @@ class ContextBuilder:
                 content=result.content,
                 image_path=result.image_path,
                 token_count=block_tokens,
+                location=result.metadata.get("location"),
             ))
 
         context_text = "\n\n".join(blocks)
@@ -179,10 +181,12 @@ class ContextBuilder:
         |-------|----------|
         | A     | 94.2%    |
         """
+        location = result.metadata.get("location")
+        location_label = f"Location: {location}" if location else f"Page: {result.page + 1}"
         header = (
             f"[Source {rank}]\n"
             f"Document: {result.doc_id} | "
-            f"Page: {result.page + 1} | "
+            f"{location_label} | "
             f"Type: {result.chunk_type} | "
             f"Score: {result.score:.4f}"
         )

@@ -7,7 +7,7 @@ import fitz
 import pytesseract
 from PIL import Image
 
-from .. import config
+from ..core import config
 
 logger = logging.getLogger(__name__)
 

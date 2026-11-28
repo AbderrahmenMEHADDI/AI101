@@ -10,7 +10,7 @@ Each table or figure becomes exactly one Chunk with ``atomic=True``.
 import uuid
 from typing import Literal, Optional, Dict, Any
 
-from ..schema import Chunk
+from ..core.schema import Chunk
 from ..chunking.hybrid_chunker import count_tokens
 
 

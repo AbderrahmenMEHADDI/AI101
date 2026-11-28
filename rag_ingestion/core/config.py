@@ -36,8 +36,8 @@ EMBEDDING_DEVICE: str = os.getenv("EMBEDDING_DEVICE", "") or None  # None = auto
 EMBEDDING_BATCH_SIZE: int = int(os.getenv("EMBEDDING_BATCH_SIZE", "32"))
 
 # ── Storage / Qdrant ────────────────────────────────────────────────────────
-QDRANT_URL: str = os.getenv("QDRANT_URL", "https://f54e7fa7-f487-48ff-a914-2145d3407d42.sa-east-1-0.aws.cloud.qdrant.io")
-QDRANT_API_KEY: str = os.getenv("QDRANT_API_KEY", "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJhY2Nlc3MiOiJtIiwic3ViamVjdCI6ImFwaS1rZXk6Y2I3MjhhYzgtZjg2Ny00ZDAzLThlODktMzVhYzE1ZmE1MjQ5In0.vnOvjmW0o2l0sORoFaNoMO--Ry4q2iLEqqEPCe6hLPg") or None  # None if empty
+QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6333")
+QDRANT_API_KEY = os.getenv("QDRANT_API_KEY")
 COLLECTION_NAME: str = os.getenv("COLLECTION_NAME", "rag_system_0")
 
 # ── Figure Extraction ───────────────────────────────────────────────────────
@@ -48,15 +48,11 @@ VISION_MODEL: str = os.getenv("VISION_MODEL", "qwen2.5vl:3b")
 OLLAMA_URL: str = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
 # ── Generation / LLM ────────────────────────────────────────────────────────
-GENERATOR_BACKEND: str = os.getenv("GENERATOR_BACKEND", "ollama")  # "ollama" or "gemini"
+GENERATOR_BACKEND: str = os.getenv("GENERATOR_BACKEND", "ollama")  # "ollama" or "openai-compatible"
 GENERATION_MODEL: str = os.getenv("GENERATION_MODEL", "qwen3:8b")
 MAX_OUTPUT_TOKENS: int = int(os.getenv("MAX_OUTPUT_TOKENS", "1024"))
 TEMPERATURE: float = float(os.getenv("TEMPERATURE", "0.1"))
 GENERATION_TIMEOUT: int = int(os.getenv("GENERATION_TIMEOUT", "120"))
-
-# Gemini (optional secondary backend)
-GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
-GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
 
 # ── Retrieval Settings ──────────────────────────────────────────────────────
 TOP_K_RETRIEVAL: int = int(os.getenv("TOP_K_RETRIEVAL", "20"))

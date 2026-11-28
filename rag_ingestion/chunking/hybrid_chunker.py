@@ -34,23 +34,11 @@ import nltk
 import numpy as np
 import tiktoken
 
-from .. import config
-from ..schema import Chunk
+from ..core import config
+from ..core.schema import Chunk
 from ..embeddings.embedder import embed_batch
 
 logger = logging.getLogger(__name__)
-
-# Ensure NLTK punkt tokenizer is available
-try:
-    nltk.data.find("tokenizers/punkt")
-except Exception:
-    nltk.download("punkt", quiet=True)
-
-try:
-    nltk.data.find("tokenizers/punkt_tab")
-except Exception:
-    nltk.download("punkt_tab", quiet=True)
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Tokenizer (cl100k_base — compatible with GPT-4 / text-embedding-3)
@@ -89,7 +77,12 @@ def _cosine_similarity(v1: np.ndarray, v2: np.ndarray) -> float:
 
 def _split_sentences(text: str) -> List[str]:
     """Split text into non-empty sentences via NLTK."""
-    return [s.strip() for s in nltk.sent_tokenize(text) if s.strip()]
+    try:
+        sentences = nltk.sent_tokenize(text)
+    except LookupError:
+        logger.warning("NLTK punkt data unavailable; using the built-in untrained tokenizer")
+        sentences = nltk.tokenize.PunktSentenceTokenizer().tokenize(text)
+    return [s.strip() for s in sentences if s.strip()]
 
 
 def _split_oversized_sentence(sentence: str, max_tokens: int) -> List[str]:

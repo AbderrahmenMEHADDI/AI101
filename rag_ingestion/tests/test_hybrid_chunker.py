@@ -1,6 +1,6 @@
 import pytest
 from ..chunking.hybrid_chunker import chunk_text, count_tokens
-from .. import config
+from ..core import config
 
 def test_forced_cut():
     """Verify that chunks are cut when max token limit is reached."""

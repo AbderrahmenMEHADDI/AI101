@@ -4,7 +4,7 @@ from typing import List, Optional, Tuple
 import torch
 from sentence_transformers import CrossEncoder
 
-from .. import config
+from ..core import config
 from .retriever import RetrievalResult
 
 logger = logging.getLogger(__name__)
@@ -84,7 +84,6 @@ def rerank(query: str, results: List[RetrievalResult], top_k: Optional[int] = No
         return [], 0.0
 
     if len(results) == 1:
-        results[0].reranker_score = results[0].vector_score
         return results[:top_k], 0.0
 
     reranker = _CrossEncoderReranker()

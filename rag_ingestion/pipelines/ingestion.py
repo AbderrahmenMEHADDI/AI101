@@ -19,15 +19,15 @@ import logging
 import os
 from typing import List, Optional, Tuple
 
-from .schema import Chunk
-from .loaders.router import get_page_count
-from .classifiers.content_classifier import classify_page_content
-from .extractors.text_extractor import extract_text
-from .extractors.table_extractor import extract_table
-from .extractors.figure_extractor import extract_figure
-from .extractors.ocr_extractor import extract_scanned_page
-from .chunking.hybrid_chunker import chunk_text
-from .chunking.atomic_chunker import create_atomic_chunk
+from ..core.schema import Chunk
+from ..loaders.router import get_page_count
+from ..classifiers.content_classifier import classify_page_content
+from ..extractors.text_extractor import extract_text
+from ..extractors.table_extractor import extract_table
+from ..extractors.figure_extractor import extract_figure
+from ..extractors.ocr_extractor import extract_scanned_page
+from ..chunking.hybrid_chunker import chunk_text
+from ..chunking.atomic_chunker import create_atomic_chunk
 
 logger = logging.getLogger(__name__)
 
@@ -228,9 +228,9 @@ def ingest_document(
             "chunks_stored"  : int,
         }
     """
-    from . import config as cfg
-    from .embeddings.embedder import embedder_instance
-    from .storage.qdrant_store import QdrantStore
+    from ..core import config as cfg
+    from ..embeddings.embedder import embedder_instance
+    from ..storage.qdrant_store import QdrantStore
     import numpy as np
 
     collection_name = collection_name or cfg.COLLECTION_NAME

@@ -109,7 +109,7 @@ def test_empty_ocr_output(mock_fitz_page):
 
 def test_low_confidence_flag(mock_fitz_page):
     """low_confidence should be True when mean < MIN_OCR_CONFIDENCE."""
-    from rag_ingestion import config
+    from rag_ingestion.core import config
     low = config.MIN_OCR_CONFIDENCE - 10  # definitely below threshold
     words_and_confs = [("text1", low), ("text2", low)]
     result = _run_ocr(words_and_confs, mock_fitz_page)
@@ -118,7 +118,7 @@ def test_low_confidence_flag(mock_fitz_page):
 
 def test_high_confidence_not_flagged(mock_fitz_page):
     """low_confidence should be False when mean >= MIN_OCR_CONFIDENCE."""
-    from rag_ingestion import config
+    from rag_ingestion.core import config
     high = config.MIN_OCR_CONFIDENCE + 20
     words_and_confs = [("text1", high), ("text2", high)]
     result = _run_ocr(words_and_confs, mock_fitz_page)

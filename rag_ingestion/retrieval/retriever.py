@@ -1,7 +1,7 @@
 import time
 import logging
 from typing import List, Optional, Dict, Any, Tuple
-from .. import config
+from ..core import config
 from ..embeddings.embedder import embed
 from ..storage.qdrant_store import QdrantStore
 
@@ -21,13 +21,17 @@ class RetrievalResult:
         self.atomic: bool = payload.get("atomic", False)
         self.image_path: Optional[str] = payload.get("image_path")
         self.parent_section: Optional[str] = payload.get("parent_section")
+        self.metadata: Dict[str, Any] = payload.get("metadata") or {}
         self.vector_score: float = vector_score
         self.reranker_score: Optional[float] = reranker_score
+        self.fusion_score: Optional[float] = None
 
     @property
     def score(self) -> float:
         """Return reranker_score if available, otherwise vector_score."""
-        return self.reranker_score if self.reranker_score is not None else self.vector_score
+        if self.reranker_score is not None:
+            return self.reranker_score
+        return self.fusion_score if self.fusion_score is not None else self.vector_score
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -39,8 +43,10 @@ class RetrievalResult:
             "atomic": self.atomic,
             "image_path": self.image_path,
             "parent_section": self.parent_section,
+            "metadata": self.metadata,
             "vector_score": round(self.vector_score, 4),
             "reranker_score": round(self.reranker_score, 4) if self.reranker_score is not None else None,
+            "fusion_score": round(self.fusion_score, 6) if self.fusion_score is not None else None,
             "score": round(self.score, 4),
         }
 

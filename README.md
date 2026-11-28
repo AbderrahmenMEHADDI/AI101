@@ -4,6 +4,149 @@ An AI-powered adaptive learning platform that uses LLMs to provide personalised 
 
 ---
 
+## Team guide: prepare and search the full dataset
+
+Run the following steps from the repository root (`cd ~/AI101`). Copy **one command at a time** and wait for it to finish before running the next one. If your shell displays `heredoc>` or another continuation prompt, press **Ctrl+C** and paste the command again as a single line.
+
+### 1. Check the data and install dependencies
+
+Place the course documents under `data/raw/`, preserving the course folders such as `Lectures/`, `Labs/`, `Exams/` and `Textbooks/`. The builder reads PDF, Jupyter notebook and Markdown files recursively. It does not download missing course documents.
+
+```bash
+ls data/raw
+```
+
+Review `configs/course-policy.json` with the team before indexing: it determines which source groups are approved for student retrieval. The generated files can contain restricted exams and solutions even when those files are excluded from the student index. Keep the complete snapshot private and verify your right to share the raw course materials.
+
+Create the environment if you do not already have `.venv`, then install the preprocessing and vector-search dependencies:
+
+```bash
+python3 -m venv .venv
+```
+
+```bash
+.venv/bin/python -m pip install -r rag_ingestion/requirements/vector.txt
+```
+
+The installation can download large packages. The embedding and reranking models are downloaded on their first use. Sparse scanned PDF pages also need English Tesseract language data: provide `eng.traineddata` through `TESSDATA_PREFIX` or under `.venv/share/tessdata/`. If the build reports missing tessdata, install the English language data for your system and set `TESSDATA_PREFIX` to its directory.
+
+### 2. Prepare the complete dataset
+
+```bash
+.venv/bin/python -m rag_ingestion.preprocessing.course_corpus --extract-tables --extract-visuals detected --incremental --output temp/full-hybrid
+```
+
+This processes the full `data/raw/` dataset. It can take considerable time and disk space, particularly for the textbook, OCR, table detection, and rendered pages. `--incremental` reuses compatible unchanged extraction results on later runs. New or changed documents are processed again; deleted documents are omitted from the new snapshot. A successful build prints counts and updates `temp/full-hybrid/current`; a failed build leaves the previous snapshot in place and writes `temp/full-hybrid/last-failure.json`.
+
+Inspect the results:
+
+```bash
+cat temp/full-hybrid/current/quality_report.json
+```
+
+```bash
+cat temp/full-hybrid/current/manifest.jsonl
+```
+
+The most useful outputs are:
+
+| Path under `temp/full-hybrid/current/` | Contents |
+|---|---|
+| `records.jsonl` | Extracted text, code, saved notebook text outputs, and detected tables, with source and page/cell metadata |
+| `manifest.jsonl` | Per-document checksums and counts |
+| `quality_report.json` | Build counts, review reasons, duplicate and short-record counts |
+| `review.jsonl` and `previews/` | Pages or tables to check against the originals |
+| `visual_assets.jsonl` and `visual_assets/` | Saved PDF page renders and supported embedded notebook output images |
+| `course.sqlite` | Student-approved keyword index |
+| `lm_*.jsonl` | Prepared text exports; review them before use |
+| `annotation_candidates.jsonl` | Candidate tutorial question–solution pairs for human review (full `data/raw` build only) |
+
+The output is a snapshot of the full dataset, but **only records marked `student` are placed in the student retrieval indexes**. The build does not create synthetic question–answer or `sft_*.jsonl` files. Older snapshots may still contain them. OCR, equations, tables and notebook outputs can contain errors or stale information. PDF images are whole-page renders where visuals are detected; their contents are not automatically understood or searchable. The separate PDF region classifier is not used by this preparation path.
+
+### 3. Start a local Qdrant service
+
+Install and start Podman on your machine. Create the container once:
+
+```bash
+podman run -d --name ai101-qdrant -p 127.0.0.1:6333:6333 docker.io/qdrant/qdrant
+```
+
+If `ai101-qdrant` already exists and is stopped, use `podman start ai101-qdrant` instead. Verify the service:
+
+```bash
+curl http://127.0.0.1:6333/
+```
+
+In this terminal, point the pipeline to the local service:
+
+```bash
+export QDRANT_URL=http://127.0.0.1:6333
+```
+
+```bash
+export QDRANT_API_KEY=""
+```
+
+The container stores its data in the container unless you configure persistent storage; removing the container can remove its collections. Keep Qdrant restricted to trusted users and do not put API keys in project files.
+
+### 4. Build the hybrid indexes
+
+Use the **same terminal** for the following commands. Create a fresh collection name for this snapshot:
+
+```bash
+AI101_COLLECTION="ai101_full_$(date +%Y%m%d_%H%M%S)"
+```
+
+Build the Qdrant vector index. Only explicitly student-approved records are imported:
+
+```bash
+.venv/bin/python -m rag_ingestion.storage.index_course temp/full-hybrid --collection "$AI101_COLLECTION"
+```
+
+Build the keyword index from the **same current snapshot** and associate it with that collection:
+
+```bash
+.venv/bin/python -m rag_ingestion.retrieval.search_course build-lexical temp/full-hybrid/current/records.jsonl --collection "$AI101_COLLECTION" --output "temp/full-hybrid/lexical-$AI101_COLLECTION.sqlite"
+```
+
+Keep the collection name and lexical-index path together. A failed vector indexing run may leave an incomplete collection: choose a new name before retrying. Each new snapshot needs a new collection and lexical index. For a later rebuild, `--reuse-collection OLD_COLLECTION` can reuse compatible unchanged vectors; do not reuse them if the model weights changed under the same model name. The lexical index is rebuilt in full.
+
+### 5. Test hybrid retrieval and reranking
+
+```bash
+.venv/bin/python -m rag_ingestion.retrieval.search_course search 'How does a rational agent choose an action?' --collection "$AI101_COLLECTION" --lexical-index "temp/full-hybrid/lexical-$AI101_COLLECTION.sqlite" --candidates 20 --top-k 5
+```
+
+The result lists retrieved passages, source locations, scores and timings. Check whether the cited passages answer the question. Add `--no-rerank` to compare the fused search without the cross-encoder. This command tests retrieval; it does not require an answer-generation model.
+
+To install the test dependencies and run the Python test suites:
+
+```bash
+.venv/bin/python -m pip install -r rag_ingestion/requirements/dev.txt
+```
+
+```bash
+.venv/bin/python -m pytest tests rag_ingestion/tests -q
+```
+
+### 6. Optional: generate an answer
+
+This step needs a compatible OpenAI-style local model server. On the workspace where these files are already installed, start it in a **second terminal**:
+
+```bash
+.venv/local-rag/llama-b12776/llama-server -m .venv/local-rag/tutor.gguf --host 127.0.0.1 --port 18081 -c 4096 -t 4
+```
+
+Those paths are local to that workspace; on another machine supply a compatible llama-server and model, or configure `COURSE_CHAT_URL` and `COURSE_MODEL` for your server. Once it is ready, return to the first terminal, where `AI101_COLLECTION` is set:
+
+```bash
+GENERATOR_BACKEND=openai-compatible .venv/bin/python -m rag_ingestion.generation.vector_chat 'How does a rational agent choose an action?' --collection "$AI101_COLLECTION" --lexical-index "temp/full-hybrid/lexical-$AI101_COLLECTION.sqlite"
+```
+
+If the server connection is refused, check that it is running at port 18081. Compare the answer and cited sources with the original materials. The existing application chat uses the separate SQLite path; this command tests the modular hybrid path.
+
+---
+
 ## Project Overview
 
 This platform is fine-tuned on the official curriculum, lecture slides, textbooks, and assessment rubrics of the *Introduction to AI* course. It combines:
@@ -49,7 +192,6 @@ AI101/
 ├── tests/                         # Unit and integration tests
 │
 ├── .gitignore
-├── requirements.txt
 ├── LICENSE
 └── README.md
 ```
@@ -113,17 +255,18 @@ End-to-end Retrieval-Augmented Generation (RAG) and document ingestion pipeline 
 rag_ingestion/
 ├── chunking/        # Chunking strategies (semantic, sliding window, token-based)
 ├── classifiers/     # Document & content classification
+├── core/            # Shared configuration and chunk schema
 ├── embeddings/      # Embedding model wrappers & utilities
 ├── extractors/      # Text, OCR, table, and figure extractors
-├── generation/      # Context builders, prompt builders, and LLM generators
-├── loaders/         # Document loaders (PDF, PPTX, DOCX, TXT)
-├── retrieval/       # Candidate retrieval & cross-encoder re-ranking
-├── storage/         # Vector database (Qdrant) & storage operations
+├── generation/      # Context, generators, and chat commands
+├── loaders/         # PDF and notebook loaders
+├── pipelines/       # PDF ingestion and end-to-end RAG orchestration
+├── preprocessing/   # Corpus builder, cleaning, caching, and candidate pairing
+├── requirements/    # Preparation and optional vector-search dependencies
+├── retrieval/       # Hybrid search command, retrieval, and reranking
+├── storage/         # Qdrant operations and course indexing command
 ├── tests/           # Unit and integration tests for RAG pipeline
-├── config.py        # Pipeline configuration & environment variable loaders
-├── pipeline.py      # Document ingestion & indexing orchestration
-├── rag_pipeline.py  # End-to-end RAG query & answering pipeline
-└── schema.py        # Core data structures and Pydantic schemas
+└── ...
 ```
 
 - **Loaders & Extractors** — Ingest raw course materials, extract text, tables, figures, and run OCR when needed.
@@ -271,19 +414,17 @@ notebooks/
 
 ```bash
 # Clone the repository
-git clone https://github.com/<your-username>/AI101.git
+git clone https://github.com/AbderrahmenMEHADDI/AI101.git
 cd AI101
 
-# Create a virtual environment & install Python dependencies
-python -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
+# Follow "Team guide: prepare and search the full dataset" above
 ```
 
 ### Run the Backend (FastAPI)
 
 ```bash
-uvicorn app.backend.main:app --reload --port 8000
+.venv/bin/python -m pip install -r app/backend/requirements.txt
+.venv/bin/python -m uvicorn app.backend.main:app --reload --port 8000
 # API docs → http://localhost:8000/api/docs
 ```
 

@@ -13,9 +13,10 @@ Uses a Qdrant in-memory client (:memory:) to avoid needing a running server.
 
 import pytest
 import numpy as np
+import uuid
 from unittest.mock import patch, MagicMock
 
-from rag_ingestion.schema import Chunk
+from rag_ingestion.core.schema import Chunk
 from rag_ingestion.storage.qdrant_store import QdrantStore
 
 MOCK_DIM = 64
@@ -29,7 +30,7 @@ def _unit_vector(seed: int, dim: int = MOCK_DIM) -> np.ndarray:
 
 def _make_chunk(n: int, chunk_type: str = "text") -> Chunk:
     return Chunk(
-        chunk_id=f"chunk-{n:04d}",
+        chunk_id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"test-chunk-{n}")),
         doc_id="test.pdf",
         chunk_type=chunk_type,
         content=f"Content of chunk {n}.",
@@ -62,6 +63,30 @@ def test_collection_creation(store):
     assert store.collection_exists()
 
 
+def test_existing_collection_dimension_mismatch():
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import Distance, VectorParams
+    client = QdrantClient(":memory:")
+    client.create_collection("existing", vectors_config=VectorParams(size=32, distance=Distance.COSINE))
+    with patch("rag_ingestion.storage.qdrant_store._get_client", return_value=client), patch(
+            "rag_ingestion.storage.qdrant_store.QdrantStore._get_vector_size", return_value=MOCK_DIM):
+        with pytest.raises(ValueError, match="dimension"):
+            QdrantStore("existing")
+
+
+def test_existing_named_vector_search():
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import Distance, VectorParams
+    client = QdrantClient(":memory:")
+    client.create_collection("named", vectors_config={"dense": VectorParams(size=MOCK_DIM, distance=Distance.COSINE)})
+    with patch("rag_ingestion.storage.qdrant_store._get_client", return_value=client), patch(
+            "rag_ingestion.storage.qdrant_store.QdrantStore._get_vector_size", return_value=MOCK_DIM):
+        named = QdrantStore("named")
+        chunk = _make_chunk(0)
+        named.upsert_chunks([chunk], _unit_vector(0).reshape(1, -1))
+        assert named.search(_unit_vector(0).tolist())[0].payload["chunk_id"] == chunk.chunk_id
+
+
 def test_upsert_single_chunk(store):
     chunk = _make_chunk(0)
     vector = _unit_vector(0).reshape(1, -1)
@@ -69,7 +94,7 @@ def test_upsert_single_chunk(store):
 
     results = store.search(query_vector=_unit_vector(0).tolist(), top_k=5)
     assert len(results) == 1
-    assert results[0].payload["chunk_id"] == "chunk-0000"
+    assert results[0].payload["chunk_id"] == chunk.chunk_id
 
 
 def test_upsert_multiple_chunks(store):
@@ -118,12 +143,12 @@ def test_search_ranking(store):
     scores = [r.score for r in results]
     assert scores == sorted(scores, reverse=True), "Results not sorted by descending score"
     # chunk-0000 should be first
-    assert results[0].payload["chunk_id"] == "chunk-0000"
+    assert results[0].payload["chunk_id"] == chunks[0].chunk_id
 
 
 def test_payload_stored_correctly(store):
     chunk = Chunk(
-        chunk_id="payload-test",
+        chunk_id=str(uuid.uuid5(uuid.NAMESPACE_URL, "payload-test")),
         doc_id="doc.pdf",
         chunk_type="table",
         content="| A | B |",

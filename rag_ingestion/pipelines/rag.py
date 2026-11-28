@@ -17,13 +17,13 @@ Flow
       ↓
     PromptBuilder   (system + context + question)
       ↓
-    Generator       (Ollama / Gemini)
+    Generator       (Ollama)
       ↓
     answer + sources + debug info
 
 Usage
 -----
-    from rag_ingestion.rag_pipeline import RAGPipeline
+    from rag_ingestion.pipelines.rag import RAGPipeline
 
     pipeline = RAGPipeline(collection_name="my_docs")
     result = pipeline.answer("What is the main contribution?")
@@ -36,14 +36,14 @@ import time
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any
 
-from . import config
-from .embeddings.embedder import embedder_instance
-from .storage.qdrant_store import QdrantStore
-from .retrieval.retriever import retrieve, RetrievalResult
-from .retrieval.reranker import rerank
-from .generation.context_builder import ContextBuilder, BuiltContext
-from .generation.prompt_builder import PromptBuilder
-from .generation.generator import get_generator, BaseGenerator
+from ..core import config
+from ..embeddings.embedder import embedder_instance
+from ..storage.qdrant_store import QdrantStore
+from ..retrieval.retriever import retrieve, RetrievalResult
+from ..retrieval.reranker import rerank
+from ..generation.context_builder import ContextBuilder, BuiltContext
+from ..generation.prompt_builder import PromptBuilder
+from ..generation.generator import get_generator, BaseGenerator
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +62,7 @@ class SourceInfo:
     score: float
     content: str
     image_path: Optional[str] = None
+    location: Optional[str] = None
 
 
 @dataclass
@@ -92,11 +93,13 @@ class RAGPipeline:
         enable_reranking: bool = True,
         generator: Optional[BaseGenerator] = None,
         auto_warmup: bool = False,
+        lexical_index: Optional[str] = None,
     ):
         self.collection_name = collection_name or config.COLLECTION_NAME
         self.top_k_retrieval = top_k_retrieval or config.TOP_K_RETRIEVAL
         self.top_k_rerank = top_k_rerank or config.FINAL_TOP_K
         self.enable_reranking = enable_reranking
+        self.lexical_index = lexical_index
 
         self._context_builder = ContextBuilder()
         self._prompt_builder = PromptBuilder()
@@ -123,12 +126,12 @@ class RAGPipeline:
         t_start = time.perf_counter()
 
         # 1. Warm up Embedder
-        from .embeddings.embedder import embedder_instance
+        from ..embeddings.embedder import embedder_instance
         emb_init = embedder_instance.init_time_ms
 
         # 2. Warm up Reranker
         if self.enable_reranking:
-            from .retrieval.reranker import warmup_reranker
+            from ..retrieval.reranker import warmup_reranker
             rr = warmup_reranker()
             rr_init = rr.init_time_ms
         else:
@@ -146,7 +149,7 @@ class RAGPipeline:
             try:
                 _ = embedder_instance.embed("warmup query")
                 if self.enable_reranking:
-                    from .retrieval.reranker import rerank
+                    from ..retrieval.reranker import rerank
                     _ = rerank("warmup query", [RetrievalResult({"content": "warmup text"}, vector_score=1.0)])
             except Exception as exc:
                 logger.warning("Warmup dummy inference notice: %s", exc)
@@ -192,13 +195,17 @@ class RAGPipeline:
         # ── Step 1: Retrieve ──────────────────────────────────────────────────
         logger.info("Query: %s", query)
 
-        candidates, r_timings = retrieve(
-            query=query,
-            store=self.store,
-            top_k=self.top_k_retrieval,
-            doc_id_filter=doc_id_filter,
-            chunk_type_filter=chunk_type_filter,
-        )
+        if self.lexical_index:
+            from ..retrieval.hybrid import retrieve_hybrid
+            candidates, r_timings = retrieve_hybrid(query, self.store, self.collection_name,
+                self.lexical_index, self.top_k_retrieval, doc_id_filter, chunk_type_filter)
+            debug["dense_candidates"] = r_timings["dense_candidates"]
+            debug["lexical_candidates"] = r_timings["lexical_candidates"]
+            debug["retrieval_mode"] = "hybrid"
+        else:
+            candidates, r_timings = retrieve(query=query, store=self.store, top_k=self.top_k_retrieval,
+                doc_id_filter=doc_id_filter, chunk_type_filter=chunk_type_filter)
+            debug["retrieval_mode"] = "dense"
 
         debug["retrieval_candidates"] = len(candidates)
         debug["query_embed_ms"] = r_timings["query_embed_ms"]
@@ -235,10 +242,10 @@ class RAGPipeline:
                 debug["rerank_ms"] = round(rerank_ms, 1)
             except Exception as exc:
                 logger.warning("Reranking failed (%s); using retrieval order.", exc)
-                ranked = sorted(candidates, key=lambda r: r.vector_score, reverse=True)[: self.top_k_rerank]
+                ranked = sorted(candidates, key=lambda r: r.score, reverse=True)[: self.top_k_rerank]
                 debug["rerank_ms"] = round((time.perf_counter() - t0) * 1000, 1)
         else:
-            ranked = sorted(candidates, key=lambda r: r.vector_score, reverse=True)[: self.top_k_rerank]
+            ranked = sorted(candidates, key=lambda r: r.score, reverse=True)[: self.top_k_rerank]
             debug["rerank_ms"] = 0.0
             logger.info("Reranking disabled; using top-%d by retrieval score.", len(ranked))
 
@@ -304,6 +311,7 @@ class RAGPipeline:
                 score=src.score,
                 content=src.content,
                 image_path=src.image_path,
+                location=src.location,
             )
             for src in context.sources
         ]

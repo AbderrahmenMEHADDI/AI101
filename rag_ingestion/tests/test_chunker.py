@@ -22,7 +22,7 @@ from rag_ingestion.chunking.hybrid_chunker import (
     _prepare_sentences,
 )
 from rag_ingestion.chunking.atomic_chunker import create_atomic_chunk
-from rag_ingestion import config
+from rag_ingestion.core import config
 
 
 # ── Token counting ────────────────────────────────────────────────────────────

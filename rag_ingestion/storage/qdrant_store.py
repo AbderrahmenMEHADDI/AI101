@@ -26,14 +26,13 @@ from qdrant_client.models import (
     FieldCondition,
     Filter,
     MatchValue,
-    NamedVector,
     PointStruct,
     ScoredPoint,
     VectorParams,
 )
 
-from .. import config
-from ..schema import Chunk
+from ..core import config
+from ..core.schema import Chunk
 
 logger = logging.getLogger(__name__)
 
@@ -86,69 +85,20 @@ class QdrantStore:
 
         vector_size = self._get_vector_size()
 
-        # Inspect existing collection to see if it uses named vectors
-        # We use a raw HTTP request via httpx to bypass pydantic validation errors
-        # that occur when qdrant-client versions lag behind the Qdrant Cloud API schema.
-        import httpx
-
-        headers = {}
-        if config.QDRANT_API_KEY:
-            headers["api-key"] = config.QDRANT_API_KEY
-
-        url = f"{config.QDRANT_URL.rstrip('/')}/collections/{self.collection_name}"
-
-        try:
-            resp = httpx.get(url, headers=headers, timeout=10.0)
-            if resp.status_code == 200:
-                data = resp.json()
-                vectors_config = data.get("result", {}).get("config", {}).get("params", {}).get("vectors", {})
-
-                if "size" not in vectors_config and vectors_config:
-                    # Named vectors are in use (since 'size' is not a top-level key)
-                    self._vector_name = list(vectors_config.keys())[0]
-                    target_size = vectors_config[self._vector_name].get("size", vector_size)
-                    logger.info(
-                        "Detected named vector '%s' (dim=%d) in collection '%s'",
-                        self._vector_name, target_size, self.collection_name
-                    )
-                else:
-                    self._vector_name = None
-                    target_size = vectors_config.get("size", vector_size)
-                    logger.info(
-                        "Detected unnamed vector (dim=%d) in collection '%s'",
-                        target_size, self.collection_name
-                    )
-
-                if target_size != vector_size:
-                    raise ValueError(
-                        f"\nCRITICAL DIMENSION MISMATCH:\n"
-                        f"Your Qdrant collection '{self.collection_name}' expects vectors of dimension {target_size}.\n"
-                        f"But your currently configured embedding model ('{config.EMBEDDING_MODEL}') outputs dimension {vector_size}.\n\n"
-                        f"To fix this, you must either:\n"
-                        f"  1. Delete the collection in Qdrant and let the pipeline recreate it at dim {vector_size}\n"
-                        f"  2. Change EMBEDDING_MODEL in your .env to a model that outputs {target_size} dimensions."
-                    )
-            elif resp.status_code == 404:
-                logger.info(
-                    "Collection '%s' does not exist. Creating it (dim=%d, distance=COSINE)...",
-                    self.collection_name, vector_size,
-                )
-                self.client.create_collection(
-                    collection_name=self.collection_name,
-                    vectors_config=VectorParams(
-                        size=vector_size,
-                        distance=Distance.COSINE,
-                    ),
-                )
-                self._vector_name = None
-            else:
-                logger.warning("Failed to inspect collection schema via HTTP (%d).", resp.status_code)
-                self._vector_name = None
-        except Exception as e:
-            if isinstance(e, ValueError):
-                raise
-            logger.warning("HTTP schema inspection failed: %s", e)
+        if not self.collection_exists():
+            self.client.create_collection(collection_name=self.collection_name,
+                                          vectors_config=VectorParams(size=vector_size, distance=Distance.COSINE))
             self._vector_name = None
+        else:
+            vectors = self.client.get_collection(self.collection_name).config.params.vectors
+            if isinstance(vectors, dict):
+                if len(vectors) != 1:
+                    raise ValueError("Qdrant collection must have exactly one dense vector for this pipeline")
+                self._vector_name, params = next(iter(vectors.items()))
+            else:
+                self._vector_name, params = None, vectors
+            if params is None or params.size != vector_size:
+                raise ValueError(f"Qdrant collection dimension does not match embedding model dimension {vector_size}")
 
         self._initialized = True
 
@@ -247,11 +197,22 @@ class QdrantStore:
 
         query_filter = Filter(must=conditions) if conditions else None
 
+        if hasattr(self.client, "query_points"):
+            return self.client.query_points(
+                collection_name=self.collection_name,
+                query=query_vector,
+                using=self._vector_name,
+                limit=top_k,
+                query_filter=query_filter,
+                with_payload=True,
+                score_threshold=score_threshold,
+            ).points
+
         if self._vector_name:
+            from qdrant_client.models import NamedVector
             q_vector = NamedVector(name=self._vector_name, vector=query_vector)
         else:
             q_vector = query_vector
-
         return self.client.search(
             collection_name=self.collection_name,
             query_vector=q_vector,

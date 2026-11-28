@@ -8,12 +8,12 @@ Architecture
 
     BaseGenerator          (abstract interface)
         │
-        ├── OllamaGenerator    (default — free, local)
-        └── GeminiGenerator    (optional — cloud, requires API key)
+        ├── OllamaGenerator    (default — local)
+        └── OpenAICompatibleGenerator (e.g. llama-server)
 
 The backend is selected by ``config.GENERATOR_BACKEND``:
     "ollama"  →  OllamaGenerator
-    "gemini"  →  GeminiGenerator
+    "openai-compatible" → OpenAICompatibleGenerator
 
 Usage
 -----
@@ -23,10 +23,13 @@ Usage
 """
 
 import logging
+import json
+import os
+from urllib.request import Request, urlopen
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
 
-from .. import config
+from ..core import config
 from ..retrieval.retriever import RetrievalResult
 
 logger = logging.getLogger(__name__)
@@ -74,6 +77,26 @@ class BaseGenerator(ABC):
     def model_name(self) -> str:
         """Human-readable model identifier."""
         ...
+
+
+class OpenAICompatibleGenerator(BaseGenerator):
+    """Use an OpenAI-compatible local server, such as llama-server."""
+
+    @property
+    def model_name(self) -> str:
+        return os.getenv("COURSE_MODEL", "local")
+
+    def generate(self, prompt: str) -> str:
+        url = os.getenv("COURSE_CHAT_URL", "http://127.0.0.1:18081/v1/chat/completions")
+        payload = {"model": self.model_name, "temperature": config.TEMPERATURE,
+                   "max_tokens": config.MAX_OUTPUT_TOKENS,
+                   "messages": [{"role": "user", "content": prompt}]}
+        request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+        with urlopen(request, timeout=config.GENERATION_TIMEOUT) as response:
+            result = json.load(response)["choices"][0]["message"]["content"].strip()
+        if not result:
+            raise RuntimeError("Model server returned an empty response")
+        return result
 
 
 class OllamaGenerator(BaseGenerator):
@@ -173,76 +196,6 @@ class OllamaGenerator(BaseGenerator):
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Gemini backend (optional, cloud)
-# ─────────────────────────────────────────────────────────────────────────────
-
-class GeminiGenerator(BaseGenerator):
-    """
-    Generate answers using the Google Gemini API.
-
-    Requires GEMINI_API_KEY in .env.
-    """
-
-    def __init__(
-        self,
-        model: Optional[str] = None,
-        temperature: Optional[float] = None,
-        max_tokens: Optional[int] = None,
-    ):
-        self._model_id = model or config.GEMINI_MODEL
-        self._temperature = temperature if temperature is not None else config.TEMPERATURE
-        self._max_tokens = max_tokens or config.MAX_OUTPUT_TOKENS
-        self._client = None
-
-    @property
-    def model_name(self) -> str:
-        return f"gemini:{self._model_id}"
-
-    def _get_client(self):
-        if self._client is not None:
-            return self._client
-        try:
-            import google.generativeai as genai  # noqa: PLC0415
-        except ImportError as exc:
-            raise RuntimeError(
-                "google-generativeai not installed.\n"
-                "Install with: pip install google-generativeai"
-            ) from exc
-
-        api_key = config.GEMINI_API_KEY
-        if not api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is not set. "
-                "Add it to .env or set the environment variable."
-            )
-
-        genai.configure(api_key=api_key)
-        self._client = genai.GenerativeModel(self._model_id)
-        return self._client
-
-    def generate(self, prompt: str) -> str:
-        client = self._get_client()
-        logger.debug("Generating with Gemini model='%s'", self._model_id)
-
-        try:
-            response = client.generate_content(
-                prompt,
-                generation_config={
-                    "temperature": self._temperature,
-                    "max_output_tokens": self._max_tokens,
-                },
-            )
-            answer = response.text.strip()
-        except Exception as exc:
-            raise RuntimeError(f"Gemini generation failed: {exc}") from exc
-
-        if not answer:
-            raise RuntimeError("Gemini returned an empty response.")
-
-        return answer
-
-
-# ─────────────────────────────────────────────────────────────────────────────
 # Factory
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -251,18 +204,18 @@ def get_generator() -> BaseGenerator:
     Return the configured generator backend.
 
     Controlled by ``config.GENERATOR_BACKEND`` / ``GENERATOR_BACKEND`` env var.
-    Valid values: "ollama" (default), "gemini".
+    Valid values: "ollama" (default), "openai-compatible".
     """
     backend = config.GENERATOR_BACKEND.lower().strip()
 
     if backend == "ollama":
         return OllamaGenerator()
-    elif backend == "gemini":
-        return GeminiGenerator()
+    elif backend == "openai-compatible":
+        return OpenAICompatibleGenerator()
     else:
         raise ValueError(
             f"Unknown GENERATOR_BACKEND='{backend}'. "
-            "Valid options: 'ollama', 'gemini'."
+            "Valid options: 'ollama', 'openai-compatible'."
         )
 
 
