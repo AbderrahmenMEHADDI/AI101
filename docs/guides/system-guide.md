@@ -2,13 +2,15 @@
 
 This guide documents every implemented part of the **AI101** platform as of its current state, how all components fit together, and the exact commands to prepare course data, run retrieval/chat (both SQLite-only and Hybrid Qdrant + SQLite), start the API server, and run tests.
 
+> **Deep-Dive Architecture & Learning Notes:** See [architecture-and-learning-guide.md](architecture-and-learning-guide.md) for full component walkthroughs, visual Mermaid diagrams (ingestion, access policy, and Hybrid RAG query sequence), and key engineering takeaways.
+
 ---
 
 ## 1. Current Project Status (Implemented vs. Scaffolded)
 
 | Area | Status | What exists right now |
 |---|---|---|
-| **Preprocessing & Extraction** | **Working** | [`rag_ingestion/preprocessing/course_corpus.py`](../../rag_ingestion/preprocessing/course_corpus.py) extracts PDFs (native text, margin cleaning, Tesseract OCR, optional tables, page renders, optional Ollama vision), Jupyter notebooks (Markdown, code, and saved text outputs), and Markdown files, with incremental caching and quality reports. |
+| **Preprocessing & Extraction** | **Working** | [`rag_ingestion/preprocessing/course_corpus.py`](../../rag_ingestion/preprocessing/course_corpus.py) extracts PDFs (native text, margin cleaning, Tesseract OCR, optional tables, page renders, optional Ollama or `llama-server` vision), Jupyter notebooks (Markdown, code, and saved text outputs), and Markdown files, with incremental caching, quality reports, and human vision approval via [`review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py). |
 | **Local SQLite Chat** | **Working** | [`rag_ingestion/generation/course_chat.py`](../../rag_ingestion/generation/course_chat.py) retrieves passages from FTS5 `course.sqlite` and generates answers via an OpenAI-compatible `llama-server`. |
 | **Hybrid Vector + Lexical RAG** | **Working** | [`index_course.py`](../../rag_ingestion/storage/index_course.py), [`search_course.py`](../../rag_ingestion/retrieval/search_course.py), [`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py), [`reranker.py`](../../rag_ingestion/retrieval/reranker.py), and [`vector_chat.py`](../../rag_ingestion/generation/vector_chat.py) combine Qdrant dense search (`BAAI/bge-base-en-v1.5`), SQLite FTS5 lexical search, Reciprocal Rank Fusion (RRF), Cross-Encoder reranking (`cross-encoder/ms-marco-MiniLM-L-6-v2`), and LLM generation. |
 | **FastAPI Backend** | **Partial** | `GET /api/health` and `POST /api/chat/` are wired to [`course_chat.py`](../../rag_ingestion/generation/course_chat.py). `/api/quiz/generate`, `/api/grading/submit`, and `/api/analytics/{student_id}` currently return placeholder responses. |
@@ -36,12 +38,15 @@ flowchart TD
     CCHAT --> LLM["llama-server (127.0.0.1:18081)"]
 
     %% Path B: Modular Vector / Hybrid RAG
+    SNAP -->|"method == vision -> review_status == approved"| RV["rag_ingestion.preprocessing.review_vision"]
     SNAP -->|"audience == student"| IDX["rag_ingestion.storage.index_course"]
+    RV --> IDX
     IDX --> QDRANT["Qdrant Collection (BAAI/bge-base-en-v1.5)"]
     SNAP -->|"audience == student"| LEX["search_course build-lexical"]
+    RV --> LEX
     LEX --> LEXDB["Snapshot-bound lexical.sqlite"]
 
-    QDRANT --> HYB["retrieve_hybrid (RRF k=60)"]
+    QDRANT --> HYB["retrieve_hybrid (RRF k=60 + SHA-256 check)"]
     LEXDB --> HYB
     HYB --> RR["Cross-Encoder Reranker (MiniLM-L-6-v2)"]
     RR --> SCHAT["search_course search (chunks & timings)"]
@@ -63,7 +68,7 @@ flowchart TD
 
 Run all commands from the repository root (`cd ~/AI101`).
 
-For running heavy preprocessing, `--vision`, Qdrant embeddings, or 8B+ LLMs on Kaggle GPUs instead of locally, upload [`notebooks/demos/ai101_kaggle_hybrid_rag.ipynb`](../../notebooks/demos/ai101_kaggle_hybrid_rag.ipynb).
+For running heavy preprocessing or `--vision` on Kaggle GPUs, use [`notebooks/preprocessing/kaggle_full_preprocessing.ipynb`](../../notebooks/preprocessing/kaggle_full_preprocessing.ipynb); for full Hybrid RAG, Qdrant embeddings, and 8B+ LLMs on Kaggle GPUs, use [`notebooks/demos/ai101_kaggle_hybrid_rag.ipynb`](../../notebooks/demos/ai101_kaggle_hybrid_rag.ipynb).
 
 ### 3.1 Python Virtual Environment & Dependencies
 
@@ -130,9 +135,25 @@ export QDRANT_API_KEY=""
 export HF_HOME=/tmp/ai101-hybrid-model-cache
 ```
 
-### 3.4 Optional: Ollama Vision Server (only for `--vision`)
+### 3.4 Optional: Vision Server (only for `--vision`)
 
-Only needed if you pass `--vision visual` or `--vision all` to `course_corpus`:
+Only needed if you pass `--vision visual` or `--vision all` to `course_corpus`. Two backends are supported:
+
+#### Option A: Local `llama-server` (`--vision-backend llama`)
+
+Download `Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf` and its vision projector (`mmproj-model-f16.gguf`) into `.venv/local-rag/vision/` (already present in this workspace):
+
+```sh
+HF_HUB_DISABLE_XET=1 .venv/bin/python -c 'from huggingface_hub import hf_hub_download; repo="lmstudio-community/Qwen2.5-VL-3B-Instruct-GGUF"; [hf_hub_download(repo_id=repo, filename=f, local_dir=".venv/local-rag/vision") for f in ("Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf", "mmproj-model-f16.gguf")]'
+```
+
+Start the multimodal server on port `18082` in its own terminal (add `--image-max-tokens 512` if CPU prefill on large full-page renders is too slow):
+
+```sh
+.venv/local-rag/llama-b12776/llama-server -m .venv/local-rag/vision/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf --mmproj .venv/local-rag/vision/mmproj-model-f16.gguf --host 127.0.0.1 --port 18082 -c 4096 -t 4
+```
+
+#### Option B: Ollama (`--vision-backend ollama`, CLI default)
 
 ```sh
 ollama pull qwen2.5vl:3b
@@ -182,9 +203,10 @@ Each successful run writes an immutable `run-*` directory and atomically updates
 | `--policy PATH` | `configs/course-policy.json` | Custom policy JSON defining student groups, lecture topics, textbook range, and splits. |
 | `--extract-tables` | `False` | Use PyMuPDF `find_tables()` to emit Markdown `table` records (with `bbox`) flagged in `review.jsonl`. |
 | `--extract-visuals {off,detected,all}` | `off` | Save PNG renders of detected/all PDF pages and embedded notebook output images under `visual_assets/`. |
-| `--vision {off,visual,all}` | `off` | Send detected visual or all PDF pages to Ollama (`qwen2.5vl:3b`) to generate retrieval captions (`method: "vision"`). Disables extraction cache reuse. |
-| `--vision-model MODEL` | `VISION_MODEL` or `qwen2.5vl:3b` | Ollama model name for `--vision`. |
-| `--vision-url URL` | `OLLAMA_URL` or `http://127.0.0.1:11434` | Ollama server URL for `--vision`. |
+| `--vision {off,visual,all}` | `off` | Send detected visual or all PDF pages (and PNG/JPEG notebook outputs) to `Qwen2.5-VL 3B` to generate retrieval captions (`method: "vision"`). Disables extraction cache reuse. |
+| `--vision-backend {ollama,llama}` | `ollama` | Vision server API: `ollama` (`/api/chat`) or `llama` (`/v1/chat/completions` on `llama-server`). |
+| `--vision-model MODEL` | `qwen2.5vl:3b` (`ollama`) / `local` (`llama`) | Model name sent to the vision server (`VISION_MODEL` overrides Ollama default). |
+| `--vision-url URL` | `http://127.0.0.1:11434` (`ollama`) / `http://127.0.0.1:18082` (`llama`) | Vision server root URL (`OLLAMA_URL` overrides Ollama default). |
 | `--incremental` | `False` | Reuse cached extractions (`source_cache/`) for unchanged files from the previous `current/` snapshot. |
 
 ### 5.3 What Each File in `current/` Contains
@@ -201,6 +223,34 @@ Each successful run writes an immutable `run-*` directory and atomically updates
 | `lm_train.jsonl`, `lm_validation.jsonl`, `lm_test.jsonl` | Deduplicated student-approved native passages ≥ 35 words (excludes `ocr` and `cell_output`). |
 | `annotation_candidates.jsonl` | On full `data/raw` runs only: pairs numbered exercises between `Tutorials/TutoN.pdf` and `Tutorials/solutions/Tuto N...pdf` for human rubric annotation. |
 | `changes.json` & `source_cache/` | List of deleted sources since previous snapshot and cached per-file extraction artifacts for `--incremental`. |
+
+### 5.4 Inspecting Outputs & Approving Vision Descriptions (`review_vision`)
+
+> **Important:** `method == "vision"` records start with `review_status: "unverified"` and are **excluded from student retrieval** (both `index_course` and `search_course build-lexical`) until manually checked and approved. On CPU, multi-page slide decks with decorative vector shapes on every page can take many minutes per document — slice single pages first for fast testing, or run full-deck vision on Kaggle GPU.
+
+Run `course_corpus` with `--vision visual --vision-backend llama`:
+
+```sh
+.venv/bin/python -m rag_ingestion.preprocessing.course_corpus 'data/raw/Additional/sample-midterm.pdf' --student --extract-tables --extract-visuals detected --vision visual --vision-backend llama --output temp/exp-sample-midterm
+```
+
+Inspect `summary.json`, `quality_report.json`, `review.jsonl`, and `records.jsonl`:
+
+```sh
+OUT=temp/exp-sample-midterm
+cat "$OUT/current/summary.json"
+cat "$OUT/current/quality_report.json"
+.venv/bin/python -c 'import json,sys; [print("[{}] {} | {}".format(r["location"], r["method"], r["reason"])) for r in map(json.loads, open(sys.argv[1]))]' "$OUT/current/review.jsonl"
+.venv/bin/python -c 'import json,sys; [print("="*50, "\nID:", r["id"], "\nPage:", r["location"], "| Status:", r.get("review_status"), "\nPreview:", r.get("preview"), "\n", r["text"]) for r in map(json.loads, open(sys.argv[1])) if r.get("method")=="vision"]' "$OUT/current/records.jsonl"
+```
+
+Compare each caption against its PNG under `$OUT/current/previews/` (small VLMs frequently swap graph edges/weights or truncate at `256` tokens), then write an approved `records.jsonl` via [`review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py) (use a new `--output` path on each subsequent approval):
+
+```sh
+.venv/bin/python -m rag_ingestion.preprocessing.review_vision "$OUT/current/records.jsonl" --id 'RECORD_ID' --text 'Your manually verified description.' --output "$OUT/reviewed/records.jsonl"
+```
+
+Pass `"$OUT/reviewed"` to `index_course` and `"$OUT/reviewed/records.jsonl"` to `search_course build-lexical`.
 
 ---
 
@@ -253,7 +303,7 @@ npm run dev
 
 ### 7.1 Index into Qdrant + Build Snapshot-Matched Lexical Index
 
-`index_course` imports **only** `audience == "student"` records and refuses to overwrite an existing Qdrant collection (use a fresh collection name per snapshot):
+`index_course` imports **only** `audience == "student"` records (and skips `method == "vision"` records unless `review_status == "approved"`). It refuses to overwrite an existing Qdrant collection, so use a fresh collection name per snapshot (pass `temp/reviewed-vision` or `$OUT/reviewed` instead of `data/preprocessing/outputs` when indexing approved vision descriptions):
 
 ```sh
 # Choose a fresh collection name
@@ -311,6 +361,12 @@ GENERATOR_BACKEND=openai-compatible .venv/bin/python -m rag_ingestion.generation
   'How does a rational agent choose an action?' \
   --collection "$AI101_COLLECTION"
 ```
+
+> **Interpreting `vector_chat` JSON output:**
+> - `sources[].score` is the Cross-Encoder **logit** (`ms-marco-MiniLM-L-6-v2`), not a `0..1` cosine similarity (positive = stronger match; negative = weaker match).
+> - `grounded: true` only indicates the LLM request succeeded with retrieved context, not that facts/numbers were verified.
+> - `debug.output_tokens: 0` and `tokens_per_sec: 0.0` are placeholder defaults for `OpenAICompatibleGenerator` (only `OllamaGenerator` reports token throughput).
+> - Tiny `0.5B`/`3B` local CPU models work best for conceptual lookups; dense multi-edge graphs or step-by-step A* arithmetic typically need an `8B+` model (e.g. `qwen3:8b` on Kaggle GPU).
 
 ### 7.4 Testing on Subsets (Full Dataset with Restricted Folders, Single Type, Single File, or Specific Page)
 
@@ -404,7 +460,7 @@ Values are read from environment variables (and `.env` if `python-dotenv` is ins
 | `MAX_CONTEXT_TOKENS` / `MAX_OUTPUT_TOKENS` | `4000` / `1024` | `ContextBuilder` / `Generator` |
 | `GENERATOR_BACKEND` | `ollama` (`ollama`, `openai-compatible`) | `RAGPipeline` / `vector_chat` |
 | `GENERATION_MODEL` / `TEMPERATURE` | `qwen3:8b` / `0.1` | `OllamaGenerator` / `Generator` |
-| `VISION_MODEL` / `OLLAMA_URL` | `qwen2.5vl:3b` / `http://127.0.0.1:11434` | `course_corpus --vision` & `figure_extractor` |
+| `VISION_MODEL` / `OLLAMA_URL` | `qwen2.5vl:3b` / `http://127.0.0.1:11434` | `course_corpus --vision` (`ollama` backend; `llama` defaults to `local` at `http://127.0.0.1:18082`) & `figure_extractor` |
 | `TESSDATA_PREFIX` | `.venv/share/tessdata` (if present) | `course_corpus` OCR |
 | `HF_HOME` | `~/.cache/huggingface` | Hugging Face model cache (`SentenceTransformer` / `CrossEncoder`) |
 
@@ -422,11 +478,13 @@ Values are read from environment variables (and `.env` if `python-dotenv` is ins
 
 | Error | Cause & Fix |
 |---|---|
-| `ConnectionRefusedError` on port `18081` | `llama-server` is not running. Start `.venv/local-rag/llama-b12776/llama-server` (Section 3.2) or point `COURSE_CHAT_URL` to your server. |
+| `ConnectionRefusedError` on port `18081` or `18082` | `llama-server` is not running on that port. Start the tutor (`18081`) or vision (`18082`) server (Sections 3.2 & 3.4), or check existing listeners with `ss -tlnp \| grep -E '18081\|18082'`. |
 | Connection refused on port `6333` | Qdrant is not running. Run `podman start ai101-qdrant` (Section 3.3). |
 | `ValueError: Collection already exists` | `index_course` never overwrites collections. Pick a new `--collection` name (and optionally `--reuse-collection OLD`). |
 | `ValueError: Qdrant results do not match the student lexical snapshot` | `lexical.sqlite` and Qdrant collection were built from different `records.jsonl` files. Rebuild both from the exact same `records.jsonl`. |
-| `ValueError: No student-approved records found` | You ran `course_corpus` on a restricted subfolder without `--student` (on a single file) or a custom `--policy`. See Section 4 & 7.4. |
+| `ValueError: No student-approved records found` | You ran `course_corpus` on a restricted subfolder without `--student` (on a single file) or a custom `--policy`, or your snapshot contains only unapproved `vision` records. See Sections 4, 5.4, & 7.4. |
+| `ValueError: Expected exactly one matching vision record; found 0` | `review_vision` `--id` must match an exact `id` with `method == "vision"` in `records.jsonl` (not a placeholder string or text record ID). |
+| `course_corpus` processes all of `data/raw` unexpectedly | A line wrap or pasted newline split the command right after `course_corpus`, causing `source` to default to `data/raw`. Paste as one unwrapped line or use a zsh `args=(...)` array. |
 | `ValueError: No supported sources found` | Typo in file path (e.g., `lab1.pdf` instead of `'lab 1.pdf'`), so `course_corpus` checked it as an empty directory. |
 
 ### Clean Up Temporary Test Files

@@ -1,8 +1,6 @@
 """Describe images using a configured local vision server."""
 import base64
 import json
-import re
-from collections import Counter
 from urllib.request import Request, urlopen
 
 
@@ -32,10 +30,3 @@ def describe_image(image, mime, model, url, backend="ollama", timeout=900):
     if not description:
         raise ValueError("Vision model returned an empty description")
     return "" if description.upper().strip(" .") == "NO_VISUAL" else description
-
-
-def has_repetition(description):
-    """Catch generation loops without assuming the description is otherwise correct."""
-    sentences = [re.sub(r"\s+", " ", s.casefold()).strip() for s in re.split(r"(?<=[.!?])\s+", description)]
-    counts = Counter(s for s in sentences if len(s) >= 20)
-    return any(count >= 3 for count in counts.values())

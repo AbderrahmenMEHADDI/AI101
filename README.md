@@ -85,9 +85,9 @@ Try a separate sample first; this does not mark the exam as student-approved:
 .venv/bin/python -m rag_ingestion.preprocessing.course_corpus 'data/raw/Additional/sample-midterm.pdf' --vision visual --vision-backend llama --extract-visuals detected --output /tmp/ai101-vision-sample
 ```
 
-Inspect `records.jsonl` for `method: vision` and check `review.jsonl` and the page previews. The model can miss or invent graph labels, edges, and weights. For PDF pages it describes substantial embedded-image crops when found, otherwise the full page; vector drawings outside those crops can be missed. It also describes saved PNG/JPEG notebook outputs; SVG notebook outputs are preserved as assets but not described. A detected visual with no generated description is flagged for review; descriptions with obvious repetition are excluded from retrieval.
+Inspect `records.jsonl` for `method: vision`. The model can miss or invent graph labels, edges, and weights. For PDF pages it describes substantial embedded-image crops when found, otherwise the full page; vector drawings outside those crops can be missed. It also describes saved PNG/JPEG notebook outputs; SVG notebook outputs are preserved as assets but not described. A detected visual with no generated description is flagged in `review.jsonl`.
 
-Vision descriptions are **unverified and excluded from student search by default**. After checking a description against the original, create a new records file with the corrected text (replace the ID and example text):
+All generated vision descriptions are automatically eligible for student search when their source is student-approved. They remain labelled **model generated; unverified**: no confidence threshold or accuracy guarantee is applied. If you choose to correct a description against the original, create a new records file with the corrected text (replace the ID and example text):
 
 ```bash
 .venv/bin/python -m rag_ingestion.preprocessing.review_vision temp/full-hybrid/current/records.jsonl --id 'RECORD_ID' --text 'The manually verified description.' --output temp/reviewed-vision/records.jsonl

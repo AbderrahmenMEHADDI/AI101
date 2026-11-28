@@ -12,10 +12,10 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 from ..loaders.notebook_loader import cells as notebook_cells, text_value as notebook_text, text_outputs as notebook_outputs
-from ..extractors.visual_assets import extract_visual_assets
+from ..extractors.visual_assets import extract_visual_assets, visual_id
 from ..classifiers.record_classifier import classify_record
 from ..extractors.prepared_tables import tables_on_page
-from ..extractors.vision import describe_image, has_repetition
+from ..extractors.vision import describe_image
 from .cleaning import clean_text, has_equation, suspicious_text, passages as structured_passages, repeated_page_margins, clean_page_margins
 from .cache import cache_key, restore, save
 
@@ -46,7 +46,7 @@ def write_row(stream, row):
     stream.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def describe_page(page, model, url, backend="ollama"):
+def describe_page(page, model, url, backend="ollama", include_page=False):
     """Prefer substantial embedded-image crops, falling back to the whole page."""
     rectangles = []
     seen = set()
@@ -60,6 +60,9 @@ def describe_page(page, model, url, backend="ollama"):
                 rectangles.append(rect)
     if not rectangles:
         rectangles = [page.rect]
+    elif include_page:
+        # A page can contain vector charts outside its embedded raster images.
+        rectangles.append(page.rect)
     descriptions = []
     for index, rect in enumerate(rectangles, 1):
         image = page.get_pixmap(clip=rect, dpi=150, alpha=False).tobytes("png")
@@ -91,7 +94,10 @@ def units(path, tessdata, previews, vision="off", vision_model=None, vision_url=
                     previews.mkdir(parents=True, exist_ok=True)
                     page.get_pixmap(matrix=pymupdf.Matrix(1.25, 1.25)).save(previews / f"{number}.png")
                 vision_attempted = vision == "all" or (vision == "visual" and visual)
-                description = describe_page(page, vision_model, vision_url, vision_backend) if vision_attempted else ""
+                if vision_attempted:
+                    description = describe_page(page, vision_model, vision_url, vision_backend, include_page=True) if vision == "all" else describe_page(page, vision_model, vision_url, vision_backend)
+                else:
+                    description = ""
                 if vision_attempted and visual and not description:
                     description = NO_VISUAL_DESCRIPTION
                 if description:
@@ -209,6 +215,11 @@ def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2
                 year = year_match.group() if year_match else None
                 audiences = {}
                 code_cells = set()
+                asset_ids = {}
+                for asset_location, name, mime, asset_kind, bbox, details in extracted_assets:
+                    identifier = visual_id(source_id, asset_location, asset_kind, bbox, details.get("output_number"))
+                    asset_ids.setdefault(asset_location, []).append(identifier)
+                text_ids = {}
                 for kind, number, raw, method, visual, description, tables in extracted_units:
                     stats["units"] += 1
                     code = method == "code"
@@ -263,25 +274,20 @@ def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2
                                                reason="vision model returned no description for detected visual; inspect original"))
                         stats["review"] += 1
                         stats["vision_missing"] += 1
-                    elif description and has_repetition(description):
-                        write_row(review, dict(source=source_id, location=location, method="vision", preview=preview_ref,
-                                               reason="vision description repeated itself; excluded from retrieval",
-                                               candidate_description=description))
-                        stats["review"] += 1
-                        stats["vision_rejected"] += 1
                     elif description:
-                        caption = "Visual description (model generated; verify against original): " + description
+                        caption = "Visual description (model generated; unverified): " + description
                         write_row(records, dict(id=digest(f"{source_id}|{location}|vision".encode()), source=source_id,
                             location=location, topic=topic, method="vision", visual=True,
                             content_type=classify_record(kind, "vision"),
                             review_status="unverified",
                             source_type=group if not single else path.suffix[1:], year=year, preview=preview_ref,
-                            audience="student" if eligible else ("supplementary" if public else "restricted"), text=caption))
+                            audience="student" if eligible else ("supplementary" if public else "restricted"),
+                            visual_asset_ids=asset_ids.get(location, []), text=caption))
                         stats["records"] += 1
                         stats["vision"] += 1
-                        write_row(review, dict(source=source_id, location=location, method="vision", preview=preview_ref,
-                                               reason="verify model-generated visual description against original"))
-                        stats["review"] += 1
+                        if eligible:
+                            db.execute("INSERT INTO passages VALUES(?,?,?)", (caption, source_id, location))
+                            stats["indexed"] += 1
                     if method == "ocr" or not text.strip() or visual and len(text.split()) < 20:
                         write_row(review, dict(source=source_id, location=location, method=method, preview=preview_ref,
                                                reason="empty" if not text.strip() else "check visual or OCR against original"))
@@ -301,6 +307,7 @@ def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2
                             if location in code_cells:
                                 row["parent_record_id"] = digest(f"{source_id}|{location}|0".encode())
                         write_row(records, row)
+                        text_ids.setdefault(location, []).append(row["id"])
                         stats["records"] += 1
                         if eligible:
                             db.execute("INSERT INTO passages VALUES(?,?,?)", (part, source_id, location))
@@ -311,10 +318,13 @@ def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2
                             write_row(splits[split], dict(text=part, source=source_id, location=location))
                             stats[f"lm_{split}"] += 1
                 if extract_visuals != "off":
-                    for location, name, mime, kind in extracted_assets:
+                    for location, name, mime, kind, bbox, details in extracted_assets:
                         relative = (asset_dir / name).relative_to(out).as_posix()
-                        write_row(assets, dict(source=source_id, location=location, path=relative, mime_type=mime,
-                                               kind=kind, audience=audiences[location], source_sha256=checksum))
+                        write_row(assets, dict(id=visual_id(source_id, location, kind, bbox, details.get("output_number")),
+                                               source=source_id, location=location, path=relative, mime_type=mime,
+                                               kind=kind, bbox=bbox, bbox_coordinate_system="pdf_points_top_left" if bbox else None,
+                                               related_text_ids=text_ids.get(location, []), **details,
+                                               audience=audiences[location], source_sha256=checksum))
                         stats["visual_assets"] += 1
                 save(out, extraction_key, extracted_units, extracted_assets, preview_dir, asset_dir)
                 write_row(manifest, dict(source=source_id, sha256=checksum, topic=topic, student_access=public, **stats))

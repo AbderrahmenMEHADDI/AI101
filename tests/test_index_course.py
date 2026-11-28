@@ -9,7 +9,7 @@ from rag_ingestion.storage.index_course import index_snapshot, read_student_chun
 
 
 class IndexCourseTest(unittest.TestCase):
-    def test_unverified_vision_descriptions_are_not_indexed(self):
+    def test_unverified_vision_descriptions_are_indexed(self):
         rows = [
             {"id": "a", "source": "s.pdf", "location": "page 1", "text": "uncertain graph", "audience": "student", "method": "vision", "review_status": "unverified"},
             {"id": "b", "source": "s.pdf", "location": "page 2", "text": "reviewed graph", "audience": "student", "method": "vision", "review_status": "approved"},
@@ -17,7 +17,7 @@ class IndexCourseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "records.jsonl"
             path.write_text("\n".join(json.dumps(row) for row in rows))
-            self.assertEqual([chunk.content for chunk in read_student_chunks(path)], ["reviewed graph"])
+            self.assertEqual([chunk.content for chunk in read_student_chunks(path)], ["uncertain graph", "reviewed graph"])
 
     def test_new_snapshot_reuses_only_unchanged_embeddings(self):
         import numpy as np

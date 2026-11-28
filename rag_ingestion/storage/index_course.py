@@ -19,8 +19,6 @@ def read_student_chunks(records_path):
             row = json.loads(line)
             if row.get("audience") != "student":
                 continue
-            if row.get("method") == "vision" and row.get("review_status") != "approved":
-                continue
             location = row.get("location", "")
             match = re.fullmatch(r"(page|cell|document) (\d+)", location)
             if not match or int(match.group(2)) < 1:
@@ -33,6 +31,7 @@ def read_student_chunks(records_path):
                 doc_id=row["source"], chunk_type=chunk_type, content=row["text"],
                 page=int(match.group(2)) - 1, atomic=chunk_type == "table",
                 metadata={"location": location, "method": row.get("method"),
+                          "review_status": row.get("review_status"),
                           "content_type": row.get("content_type"),
                           "bbox": row.get("bbox"),
                           "parent_record_id": row.get("parent_record_id"),
