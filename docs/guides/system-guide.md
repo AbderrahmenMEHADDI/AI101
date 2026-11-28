@@ -63,6 +63,8 @@ flowchart TD
 
 Run all commands from the repository root (`cd ~/AI101`).
 
+For running heavy preprocessing, `--vision`, Qdrant embeddings, or 8B+ LLMs on Kaggle GPUs instead of locally, upload [`notebooks/demos/ai101_kaggle_hybrid_rag.ipynb`](../../notebooks/demos/ai101_kaggle_hybrid_rag.ipynb).
+
 ### 3.1 Python Virtual Environment & Dependencies
 
 Choose the requirements file matching what you want to run:

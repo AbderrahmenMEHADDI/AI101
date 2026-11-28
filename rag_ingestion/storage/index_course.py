@@ -19,6 +19,8 @@ def read_student_chunks(records_path):
             row = json.loads(line)
             if row.get("audience") != "student":
                 continue
+            if row.get("method") == "vision" and row.get("review_status") != "approved":
+                continue
             location = row.get("location", "")
             match = re.fullmatch(r"(page|cell|document) (\d+)", location)
             if not match or int(match.group(2)) < 1:

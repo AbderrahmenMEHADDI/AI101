@@ -9,13 +9,13 @@ import shutil
 import sqlite3
 import sys
 import tempfile
-from urllib.request import Request, urlopen
 from collections import Counter
 from pathlib import Path
 from ..loaders.notebook_loader import cells as notebook_cells, text_value as notebook_text, text_outputs as notebook_outputs
 from ..extractors.visual_assets import extract_visual_assets
 from ..classifiers.record_classifier import classify_record
 from ..extractors.prepared_tables import tables_on_page
+from ..extractors.vision import describe_image, has_repetition
 from .cleaning import clean_text, has_equation, suspicious_text, passages as structured_passages, repeated_page_margins, clean_page_margins
 from .cache import cache_key, restore, save
 
@@ -23,6 +23,7 @@ from .cache import cache_key, restore, save
 ROOT = Path(__file__).resolve().parents[2]
 OUTPUT = ROOT / "data/preprocessing/outputs"
 DEFAULT_POLICY = ROOT / "configs/course-policy.json"
+NO_VISUAL_DESCRIPTION = "__VISION_NO_DESCRIPTION__"
 
 
 def load_policy(path=DEFAULT_POLICY):
@@ -45,24 +46,30 @@ def write_row(stream, row):
     stream.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
-def describe_page(page, model, url):
-    """Describe visual evidence on a rendered page with a local Ollama model."""
-    image = page.get_pixmap(dpi=150, alpha=False).tobytes("png")
-    payload = {"model": model, "stream": False, "messages": [{"role": "user",
-        "content": "Describe diagrams, graphs, charts, images and their labels on this page for document retrieval. "
-                   "For graphs include visible nodes, edges, directions and weights. "
-                   "Do not invent missing details. If there are no meaningful visuals, reply NO_VISUAL.",
-        "images": [base64.b64encode(image).decode("ascii")]}]}
-    request = Request(url.rstrip("/") + "/api/chat", data=json.dumps(payload).encode(),
-                      headers={"Content-Type": "application/json"})
-    with urlopen(request, timeout=300) as response:
-        description = json.load(response)["message"]["content"].strip()
-    if not description:
-        raise ValueError("Vision model returned an empty description")
-    return "" if description.upper().strip(" .") == "NO_VISUAL" else description
+def describe_page(page, model, url, backend="ollama"):
+    """Prefer substantial embedded-image crops, falling back to the whole page."""
+    rectangles = []
+    seen = set()
+    minimum_area = page.rect.width * page.rect.height * 0.01
+    for image in page.get_images(full=True):
+        for rect in page.get_image_rects(image[0]):
+            rect = rect & page.rect
+            key = tuple(round(value, 1) for value in rect)
+            if rect.width >= 50 and rect.height >= 50 and rect.get_area() >= minimum_area and key not in seen:
+                seen.add(key)
+                rectangles.append(rect)
+    if not rectangles:
+        rectangles = [page.rect]
+    descriptions = []
+    for index, rect in enumerate(rectangles, 1):
+        image = page.get_pixmap(clip=rect, dpi=150, alpha=False).tobytes("png")
+        description = describe_image(image, "image/png", model, url, backend)
+        if description:
+            descriptions.append(f"Visual region {index}: {description}")
+    return "\n\n".join(descriptions)
 
 
-def units(path, tessdata, previews, vision="off", vision_model=None, vision_url=None, extract_tables=False):
+def units(path, tessdata, previews, vision="off", vision_model=None, vision_url=None, extract_tables=False, vision_backend="ollama"):
     if path.suffix.lower() == ".pdf":
         import pymupdf
         with pymupdf.open(path) as doc:
@@ -83,7 +90,10 @@ def units(path, tessdata, previews, vision="off", vision_model=None, vision_url=
                 if (visual and (len(text.split()) < 20 or method == "ocr")) or has_equation(text) or suspicious_text(text):
                     previews.mkdir(parents=True, exist_ok=True)
                     page.get_pixmap(matrix=pymupdf.Matrix(1.25, 1.25)).save(previews / f"{number}.png")
-                description = describe_page(page, vision_model, vision_url) if vision == "all" or (vision == "visual" and visual) else ""
+                vision_attempted = vision == "all" or (vision == "visual" and visual)
+                description = describe_page(page, vision_model, vision_url, vision_backend) if vision_attempted else ""
+                if vision_attempted and visual and not description:
+                    description = NO_VISUAL_DESCRIPTION
                 if description:
                     previews.mkdir(parents=True, exist_ok=True)
                     page.get_pixmap(dpi=150, alpha=False).save(previews / f"{number}.png")
@@ -91,7 +101,30 @@ def units(path, tessdata, previews, vision="off", vision_model=None, vision_url=
                 yield "page", number, text, method, visual, description, table_results
     elif path.suffix.lower() == ".ipynb":
         for number, cell in notebook_cells(path):
-            yield "cell", number, notebook_text(cell.get("source", "")), cell["cell_type"], False, "", []
+            descriptions = []
+            missing_description = False
+            if vision != "off":
+                for output_number, output in enumerate(cell.get("outputs", []), 1):
+                    data = output.get("data", {})
+                    mime = next((kind for kind in ("image/png", "image/jpeg") if kind in data), None)
+                    if not mime:
+                        continue
+                    image = base64.b64decode(re.sub(r"\s+", "", notebook_text(data[mime])), validate=True)
+                    preview = previews / f"{number}.png"
+                    if not preview.is_file():
+                        import pymupdf
+                        previews.mkdir(parents=True, exist_ok=True)
+                        pix = pymupdf.Pixmap(image)
+                        if pix.n > 4:
+                            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
+                        pix.save(preview)
+                    description = describe_image(image, mime, vision_model, vision_url, vision_backend)
+                    if description:
+                        descriptions.append(f"Output {output_number}: {description}")
+                    else:
+                        missing_description = True
+            description = "\n\n".join(descriptions) if descriptions else (NO_VISUAL_DESCRIPTION if missing_description else "")
+            yield "cell", number, notebook_text(cell.get("source", "")), cell["cell_type"], bool(descriptions or missing_description), description, []
             if cell["cell_type"] == "code":
                 output = "\n".join(notebook_outputs(cell))
                 if output:
@@ -113,7 +146,7 @@ def output_passages(text, limit=4000):
         yield "Recorded notebook output (may be stale):\n" + text[start:start + limit]
 
 
-def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2.5vl:3b", vision_url="http://127.0.0.1:11434", extract_visuals="off", policy=None, extract_tables=False, previous=None):
+def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2.5vl:3b", vision_url="http://127.0.0.1:11434", extract_visuals="off", policy=None, extract_tables=False, previous=None, vision_backend="ollama"):
     policy = policy if policy is not None else load_policy()
     single = source.is_file()
     paths = [source] if single else sorted(p for p in source.rglob("*") if p.is_file()
@@ -132,7 +165,7 @@ def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2
     tess_signature = digest(tessfile.read_bytes()) if tessfile and tessfile.is_file() else None
     import pymupdf
     options = dict(fingerprint=fingerprint, pymupdf=pymupdf.__version__, tessdata=tess_signature,
-                   visuals=extract_visuals, tables=extract_tables, vision=vision, vision_model=vision_model, vision_url=vision_url)
+                   visuals=extract_visuals, tables=extract_tables, vision=vision, vision_model=vision_model, vision_url=vision_url, vision_backend=vision_backend)
     prior_manifest = {}
     if previous and (previous / "manifest.jsonl").is_file():
         prior_manifest = {row["source"]: row["sha256"] for row in (json.loads(line) for line in (previous / "manifest.jsonl").read_text().splitlines())}
@@ -164,7 +197,7 @@ def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2
                     stats["files_reused"] += 1
                 else:
                     try:
-                        extracted_units = list(units(path, tessdata, preview_dir, vision, vision_model, vision_url, extract_tables))
+                        extracted_units = list(units(path, tessdata, preview_dir, vision, vision_model, vision_url, extract_tables, vision_backend))
                         extracted_assets = list(extract_visual_assets(path, asset_dir, extract_visuals)) if extract_visuals != "off" else []
                     except Exception as exc:
                         raise RuntimeError(f"Failed to extract {source_id}: {exc}") from exc
@@ -225,18 +258,27 @@ def process(source, out, public_pdf, tessdata, vision="off", vision_model="qwen2
                         write_row(review, dict(source=source_id, location=location, method="table", bbox=bbox,
                                                reason="verify detected table and cell alignment against original"))
                         stats["review"] += 1
-                    if description:
-                        caption = "Visual description (model generated; verify against page): " + description
+                    if description == NO_VISUAL_DESCRIPTION:
+                        write_row(review, dict(source=source_id, location=location, method="vision", preview=preview_ref,
+                                               reason="vision model returned no description for detected visual; inspect original"))
+                        stats["review"] += 1
+                        stats["vision_missing"] += 1
+                    elif description and has_repetition(description):
+                        write_row(review, dict(source=source_id, location=location, method="vision", preview=preview_ref,
+                                               reason="vision description repeated itself; excluded from retrieval",
+                                               candidate_description=description))
+                        stats["review"] += 1
+                        stats["vision_rejected"] += 1
+                    elif description:
+                        caption = "Visual description (model generated; verify against original): " + description
                         write_row(records, dict(id=digest(f"{source_id}|{location}|vision".encode()), source=source_id,
                             location=location, topic=topic, method="vision", visual=True,
                             content_type=classify_record(kind, "vision"),
+                            review_status="unverified",
                             source_type=group if not single else path.suffix[1:], year=year, preview=preview_ref,
                             audience="student" if eligible else ("supplementary" if public else "restricted"), text=caption))
                         stats["records"] += 1
                         stats["vision"] += 1
-                        if eligible:
-                            db.execute("INSERT INTO passages VALUES(?,?,?)", (caption, source_id, location))
-                            stats["indexed"] += 1
                         write_row(review, dict(source=source_id, location=location, method="vision", preview=preview_ref,
                                                reason="verify model-generated visual description against original"))
                         stats["review"] += 1
@@ -316,12 +358,13 @@ def main():
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument("--student", action="store_true", help="Approve a single input for tutoring and LM export")
     parser.add_argument("--policy", type=Path, default=DEFAULT_POLICY, help="Course access and split configuration JSON")
-    parser.add_argument("--vision", choices=("off", "visual", "all"), default="off", help="Describe PDF pages with Ollama: detected visual pages or all pages")
+    parser.add_argument("--vision", choices=("off", "visual", "all"), default="off", help="Describe detected visual PDF pages or all pages")
+    parser.add_argument("--vision-backend", choices=("ollama", "llama"), default="ollama", help="Vision server API")
     parser.add_argument("--extract-visuals", choices=("off", "detected", "all"), default="off", help="Save notebook images and detected or all PDF page renders")
     parser.add_argument("--extract-tables", action="store_true", help="Detect PDF tables and include reviewable table records")
     parser.add_argument("--incremental", action="store_true", help="Reuse matching extraction artifacts from the current snapshot")
-    parser.add_argument("--vision-model", default=os.getenv("VISION_MODEL", "qwen2.5vl:3b"))
-    parser.add_argument("--vision-url", default=os.getenv("OLLAMA_URL", "http://127.0.0.1:11434"))
+    parser.add_argument("--vision-model", default=None)
+    parser.add_argument("--vision-url", default=None, help="Vision server root URL")
     args = parser.parse_args()
     if args.source.resolve() != (ROOT / "data/raw").resolve() and args.output.resolve() == OUTPUT.resolve():
         parser.error("Use --output for a separate corpus to preserve the course index")
@@ -334,7 +377,9 @@ def main():
     try:
         policy = load_policy(args.policy)
         previous = (args.output / "current").resolve() if args.incremental and (args.output / "current").exists() else None
-        counts = process(args.source, run, args.student, tessdata, args.vision, args.vision_model, args.vision_url, args.extract_visuals, policy, args.extract_tables, previous)
+        vision_model = args.vision_model or ("local" if args.vision_backend == "llama" else os.getenv("VISION_MODEL", "qwen2.5vl:3b"))
+        vision_url = args.vision_url or ("http://127.0.0.1:18082" if args.vision_backend == "llama" else os.getenv("OLLAMA_URL", "http://127.0.0.1:11434"))
+        counts = process(args.source, run, args.student, tessdata, args.vision, vision_model, vision_url, args.extract_visuals, policy, args.extract_tables, previous, args.vision_backend)
         if args.source.resolve() == (ROOT / "data/raw").resolve():
             from .exercise_pairs import export_candidates
             counts["annotation_candidates"] = export_candidates(run)

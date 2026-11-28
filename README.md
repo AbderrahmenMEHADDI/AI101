@@ -8,6 +8,8 @@ An AI-powered adaptive learning platform that uses LLMs to provide personalised 
 
 Run the following steps from the repository root (`cd ~/AI101`). Copy **one command at a time** and wait for it to finish before running the next one. If your shell displays `heredoc>` or another continuation prompt, press **Ctrl+C** and paste the command again as a single line.
 
+For Kaggle, use [the full preprocessing notebook](notebooks/preprocessing/kaggle_full_preprocessing.ipynb). By default it clones the `Data_preprocessing` GitHub branch and uses its tracked `data/raw` files. You can optionally attach different raw data or an unpushed project checkout. The notebook includes extraction options, optional GPU vision processing, and downloadable outputs.
+
 ### 1. Check the data and install dependencies
 
 Place the course documents under `data/raw/`, preserving the course folders such as `Lectures/`, `Labs/`, `Exams/` and `Textbooks/`. The builder reads PDF, Jupyter notebook and Markdown files recursively. It does not download missing course documents.
@@ -61,7 +63,37 @@ The most useful outputs are:
 | `lm_*.jsonl` | Prepared text exports; review them before use |
 | `annotation_candidates.jsonl` | Candidate tutorial question–solution pairs for human review (full `data/raw` build only) |
 
-The output is a snapshot of the full dataset, but **only records marked `student` are placed in the student retrieval indexes**. The build does not create synthetic question–answer or `sft_*.jsonl` files. Older snapshots may still contain them. OCR, equations, tables and notebook outputs can contain errors or stale information. PDF images are whole-page renders where visuals are detected; their contents are not automatically understood or searchable. The separate PDF region classifier is not used by this preparation path.
+The output is a snapshot of the full dataset, but **only records marked `student` are placed in the student retrieval indexes**. The build does not create synthetic question–answer or `sft_*.jsonl` files. Older snapshots may still contain them. OCR, equations, tables and notebook outputs can contain errors or stale information. The separate PDF region classifier is not used by this preparation path.
+
+#### Optional: describe PDF visuals and notebook plots locally
+
+The standard command saves visual files but does not interpret them. To generate descriptions locally with llama.cpp, download the Qwen2.5-VL 3B GGUF model and its vision projector (about 3.3 GB total). The following uses `huggingface_hub`, installed with the vector dependencies above:
+
+```bash
+HF_HUB_DISABLE_XET=1 .venv/bin/python -c 'from huggingface_hub import hf_hub_download; repo="lmstudio-community/Qwen2.5-VL-3B-Instruct-GGUF"; [hf_hub_download(repo_id=repo, filename=f, local_dir=".venv/local-rag/vision") for f in ("Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf", "mmproj-model-f16.gguf")]'
+```
+
+Start a multimodal-capable `llama-server` in another terminal. The binary path below is specific to the workspace where it was installed; use your own compatible binary if needed:
+
+```bash
+.venv/local-rag/llama-b12776/llama-server -m .venv/local-rag/vision/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf --mmproj .venv/local-rag/vision/mmproj-model-f16.gguf --host 127.0.0.1 --port 18082 -c 4096 -t 4
+```
+
+Try a separate sample first; this does not mark the exam as student-approved:
+
+```bash
+.venv/bin/python -m rag_ingestion.preprocessing.course_corpus 'data/raw/Additional/sample-midterm.pdf' --vision visual --vision-backend llama --extract-visuals detected --output /tmp/ai101-vision-sample
+```
+
+Inspect `records.jsonl` for `method: vision` and check `review.jsonl` and the page previews. The model can miss or invent graph labels, edges, and weights. For PDF pages it describes substantial embedded-image crops when found, otherwise the full page; vector drawings outside those crops can be missed. It also describes saved PNG/JPEG notebook outputs; SVG notebook outputs are preserved as assets but not described. A detected visual with no generated description is flagged for review; descriptions with obvious repetition are excluded from retrieval.
+
+Vision descriptions are **unverified and excluded from student search by default**. After checking a description against the original, create a new records file with the corrected text (replace the ID and example text):
+
+```bash
+.venv/bin/python -m rag_ingestion.preprocessing.review_vision temp/full-hybrid/current/records.jsonl --id 'RECORD_ID' --text 'The manually verified description.' --output temp/reviewed-vision/records.jsonl
+```
+
+Repeat using the previous reviewed file as input and a new output path for each additional approval. Then build a **new** Qdrant collection with `index_course temp/reviewed-vision --collection NEW_COLLECTION` and build the corresponding lexical index from that same reviewed `records.jsonl`. The tool does not change the original snapshot or its SQLite chat index. Audience restrictions still apply. On a CPU, a full visual corpus can take a very long time; `--vision visual` may process decorative visuals too. The old indexes do not gain descriptions automatically.
 
 ### 3. Start a local Qdrant service
 

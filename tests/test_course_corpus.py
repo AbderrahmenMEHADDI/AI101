@@ -16,6 +16,63 @@ from rag_ingestion.preprocessing.cleaning import clean_text, passages
 
 
 class CourseCorpusTest(unittest.TestCase):
+    def test_repeating_vision_description_is_reviewed_not_indexed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "figure.pdf"
+            with pymupdf.open() as pdf:
+                page = pdf.new_page()
+                page.insert_text((40, 40), "A visual diagram is shown on this page with enough native text.")
+                page.draw_line((50, 100), (180, 200))
+                pdf.save(source)
+            out = root / "current"
+            out.mkdir()
+            repeat = "The graph has no visible labels. " * 4
+            with patch("rag_ingestion.preprocessing.course_corpus.describe_page", return_value=repeat):
+                counts = process(source, out, True, None, vision="visual", vision_backend="llama")
+            self.assertEqual(counts["vision_rejected"], 1)
+            self.assertNotIn('"method": "vision"', (out / "records.jsonl").read_text())
+            self.assertIn("candidate_description", (out / "review.jsonl").read_text())
+
+    def test_missing_vision_description_is_flagged_not_indexed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "figure.pdf"
+            with pymupdf.open() as pdf:
+                page = pdf.new_page()
+                page.insert_text((40, 40), "A visual diagram is shown on this page with enough native text.")
+                page.draw_line((50, 100), (180, 200))
+                pdf.save(source)
+            out = root / "current"
+            out.mkdir()
+            with patch("rag_ingestion.preprocessing.course_corpus.describe_page", return_value=""):
+                counts = process(source, out, True, None, vision="visual", vision_backend="llama")
+            self.assertEqual(counts["vision_missing"], 1)
+            self.assertNotIn('"method": "vision"', (out / "records.jsonl").read_text())
+            self.assertIn("vision model returned no description", (out / "review.jsonl").read_text())
+
+    def test_notebook_output_vision_description_is_indexed_and_reviewed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with pymupdf.open() as pdf:
+                page = pdf.new_page()
+                page.draw_line((30, 30), (100, 100))
+                image = page.get_pixmap().tobytes("png")
+            source = root / "plot.ipynb"
+            source.write_text(json.dumps({"cells": [{"cell_type": "code", "source": "plot()", "outputs": [
+                {"output_type": "display_data", "data": {"image/png": base64.b64encode(image).decode()}}]}]}))
+            out = root / "current"
+            out.mkdir()
+            with patch("rag_ingestion.preprocessing.course_corpus.describe_image", return_value="A blue line rises."):
+                process(source, out, True, None, vision="visual", vision_backend="llama")
+            rows = [json.loads(line) for line in (out / "records.jsonl").read_text().splitlines()]
+            vision = next(row for row in rows if row["method"] == "vision")
+            self.assertEqual(vision["location"], "cell 1")
+            self.assertTrue((out / vision["preview"]).is_file())
+            self.assertEqual(retrieve("blue line", root), [])
+            self.assertEqual(vision["review_status"], "unverified")
+            self.assertIn("verify model-generated", (out / "review.jsonl").read_text())
+
     def test_full_build_exports_candidates_without_synthetic_examples(self):
         with tempfile.TemporaryDirectory() as tmp:
             output = Path(tmp)
@@ -235,8 +292,7 @@ class CourseCorpusTest(unittest.TestCase):
                 counts = process(raw, out, False, None, vision="all")
             self.assertEqual(counts["vision"], 2)
             hits = retrieve("alpha beta", root)
-            self.assertEqual(len(hits), 1)
-            self.assertEqual(hits[0][1], "Lectures/diagram.pdf")
+            self.assertEqual(hits, [])
             records = [json.loads(line) for line in (out / "records.jsonl").read_text().splitlines()]
             captions = [row for row in records if row["method"] == "vision"]
             self.assertEqual(len(captions), 2)
