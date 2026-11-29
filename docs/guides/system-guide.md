@@ -10,7 +10,7 @@ This guide documents every implemented part of the **AI101** platform as of its 
 
 | Area | Status | What exists right now |
 |---|---|---|
-| **Preprocessing & Extraction** | **Working** | [`rag_ingestion/preprocessing/course_corpus.py`](../../rag_ingestion/preprocessing/course_corpus.py) extracts PDFs (native text, margin cleaning, Tesseract OCR, optional tables, page renders, optional Ollama or `llama-server` vision), Jupyter notebooks (Markdown, code, and saved text outputs), and Markdown files, with incremental caching, quality reports, and human vision approval via [`review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py). |
+| **Preprocessing & Extraction** | **Working** | [`rag_ingestion/preprocessing/course_corpus.py`](../../rag_ingestion/preprocessing/course_corpus.py) extracts PDFs (native text, margin cleaning, Tesseract OCR, optional tables, page/crop renders, optional Ollama or `llama-server` vision), Jupyter notebooks (Markdown, code, and saved text outputs), and Markdown files, with incremental caching, quality reports, and optional manual vision correction via [`review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py). |
 | **Local SQLite Chat** | **Working** | [`rag_ingestion/generation/course_chat.py`](../../rag_ingestion/generation/course_chat.py) retrieves passages from FTS5 `course.sqlite` and generates answers via an OpenAI-compatible `llama-server`. |
 | **Hybrid Vector + Lexical RAG** | **Working** | [`index_course.py`](../../rag_ingestion/storage/index_course.py), [`search_course.py`](../../rag_ingestion/retrieval/search_course.py), [`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py), [`reranker.py`](../../rag_ingestion/retrieval/reranker.py), and [`vector_chat.py`](../../rag_ingestion/generation/vector_chat.py) combine Qdrant dense search (`BAAI/bge-base-en-v1.5`), SQLite FTS5 lexical search, Reciprocal Rank Fusion (RRF), Cross-Encoder reranking (`cross-encoder/ms-marco-MiniLM-L-6-v2`), and LLM generation. |
 | **FastAPI Backend** | **Partial** | `GET /api/health` and `POST /api/chat/` are wired to [`course_chat.py`](../../rag_ingestion/generation/course_chat.py). `/api/quiz/generate`, `/api/grading/submit`, and `/api/analytics/{student_id}` currently return placeholder responses. |
@@ -38,12 +38,12 @@ flowchart TD
     CCHAT --> LLM["llama-server (127.0.0.1:18081)"]
 
     %% Path B: Modular Vector / Hybrid RAG
-    SNAP -->|"method == vision -> review_status == approved"| RV["rag_ingestion.preprocessing.review_vision"]
-    SNAP -->|"audience == student"| IDX["rag_ingestion.storage.index_course"]
-    RV --> IDX
+    SNAP -->|"audience == student (includes unverified vision)"| IDX["rag_ingestion.storage.index_course"]
+    SNAP -->|"optional manual fix -> review_status == approved"| RV["rag_ingestion.preprocessing.review_vision"]
+    RV -->|"new reviewed records.jsonl"| IDX
     IDX --> QDRANT["Qdrant Collection (BAAI/bge-base-en-v1.5)"]
-    SNAP -->|"audience == student"| LEX["search_course build-lexical"]
-    RV --> LEX
+    SNAP -->|"audience == student (includes unverified vision)"| LEX["search_course build-lexical"]
+    RV -->|"optional new snapshot"| LEX
     LEX --> LEXDB["Snapshot-bound lexical.sqlite"]
 
     QDRANT --> HYB["retrieve_hybrid (RRF k=60 + SHA-256 check)"]
@@ -68,7 +68,7 @@ flowchart TD
 
 Run all commands from the repository root (`cd ~/AI101`).
 
-For running heavy preprocessing or `--vision` on Kaggle GPUs, use [`notebooks/preprocessing/kaggle_full_preprocessing.ipynb`](../../notebooks/preprocessing/kaggle_full_preprocessing.ipynb); for full Hybrid RAG, Qdrant embeddings, and 8B+ LLMs on Kaggle GPUs, use [`notebooks/demos/ai101_kaggle_hybrid_rag.ipynb`](../../notebooks/demos/ai101_kaggle_hybrid_rag.ipynb).
+For running heavy preprocessing or `--vision` on Kaggle or HPC GPUs (using `llama.cpp`, defaulting to `VISION_PRESET="qwen3-vl-8b-q4"` with `qwen3-vl-8b-q8`, `qwen3-vl-32b`, and `qwen2.5-vl-3b` options, plus native text export and ZIP packaging), use [`notebooks/preprocessing/kaggle_full_preprocessing.ipynb`](../../notebooks/preprocessing/kaggle_full_preprocessing.ipynb).
 
 ### 3.1 Python Virtual Environment & Dependencies
 
@@ -176,10 +176,10 @@ ollama pull qwen2.5vl:3b
 }
 ```
 
-- **Full `data/raw/` runs**: **All** folders (`Lectures`, `Resources`, `Textbooks`, `Labs`, `Exams`, `Tests`, `Tutorials`, `Additional`) are extracted into `records.jsonl`, **but only** `student_source_groups` (and textbook chapters `1–11`) get `audience: "student"` and enter `course.sqlite`, Qdrant, and `lexical.sqlite`. Everything else is marked `audience: "restricted"`.
+- **Full `data/raw/` runs**: **All** folders (`Lectures`, `Resources`, `Textbooks`, `Labs`, `Exams`, `Tests`, `Tutorials`, `Additional`) are extracted into `records.jsonl`, **but only** `student_source_groups` (and textbook chapters `1–11`) get `audience: "student"` and enter `course.sqlite`, Qdrant, and `lexical.sqlite`. Textbook pages outside chapters `1–11` (such as front matter or later chapters) are marked `audience: "supplementary"`, and folders outside `student_source_groups` are marked `audience: "restricted"`.
 - **Single-file runs**: Pass `--student` to mark a single PDF, `.ipynb`, or `.md` file as `audience: "student"`. (`--student` is rejected for directories.)
 - **Subfolder pitfall**: Running `course_corpus 'data/raw/Labs'` on a subfolder strips `"Labs/"` from `source`, so every record becomes `"restricted"` (good for inspecting `records.jsonl`, but rejected by `index_course`). To test Hybrid RAG on a single restricted folder locally without modifying [`configs/course-policy.json`](../../configs/course-policy.json), pass a temporary `--policy` file or slice `records.jsonl` (see Section 7.4).
-- **LM splits**: Lecture and textbook chapter 4 go to `lm_validation.jsonl`, chapter 8 goes to `lm_test.jsonl`, and all other student-eligible native passages (≥ 35 words, deduplicated) go to `lm_train.jsonl`.
+- **LM splits**: Lecture and textbook chapter 4 go to `lm_validation.jsonl`, chapter 8 goes to `lm_test.jsonl`, and all other student-eligible `native`, `markdown`, and `code` passages ($\ge 35$ words, deduplicated; excluding `ocr`, `cell_output`, `table`, and `vision`) go to `lm_train.jsonl`.
 
 ---
 
@@ -202,8 +202,8 @@ Each successful run writes an immutable `run-*` directory and atomically updates
 | `--student` | `False` | Mark a single input file as `audience: "student"` for RAG & LM exports. |
 | `--policy PATH` | `configs/course-policy.json` | Custom policy JSON defining student groups, lecture topics, textbook range, and splits. |
 | `--extract-tables` | `False` | Use PyMuPDF `find_tables()` to emit Markdown `table` records (with `bbox`) flagged in `review.jsonl`. |
-| `--extract-visuals {off,detected,all}` | `off` | Save PNG renders of detected/all PDF pages and embedded notebook output images under `visual_assets/`. |
-| `--vision {off,visual,all}` | `off` | Send detected visual or all PDF pages (and PNG/JPEG notebook outputs) to `Qwen2.5-VL 3B` to generate retrieval captions (`method: "vision"`). Disables extraction cache reuse. |
+| `--extract-visuals {off,detected,all}` | `off` | Save PNG renders of detected/all PDF pages (`pdf_page`), embedded image crops (`pdf_image_crop`), and notebook visual outputs (`notebook_output`) under `visual_assets/`. |
+| `--vision {off,visual,all}` | `off` | Send detected visual or all PDF pages (and PNG/JPEG notebook outputs) to the configured VLM (`qwen2.5vl:3b` default on Ollama, or `llama-server`) to generate retrieval captions (`method: "vision"`). Disables extraction cache reuse. |
 | `--vision-backend {ollama,llama}` | `ollama` | Vision server API: `ollama` (`/api/chat`) or `llama` (`/v1/chat/completions` on `llama-server`). |
 | `--vision-model MODEL` | `qwen2.5vl:3b` (`ollama`) / `local` (`llama`) | Model name sent to the vision server (`VISION_MODEL` overrides Ollama default). |
 | `--vision-url URL` | `http://127.0.0.1:11434` (`ollama`) / `http://127.0.0.1:18082` (`llama`) | Vision server root URL (`OLLAMA_URL` overrides Ollama default). |
@@ -218,15 +218,15 @@ Each successful run writes an immutable `run-*` directory and atomically updates
 | `manifest.jsonl` | Per-file SHA-256 checksum, topic, `student_access`, and unit/record counts. |
 | `quality_report.json` | Summary counts, `content_types` breakdown, `review_reasons`, short-record count (`< 10` words), duplicate count, and deleted files. |
 | `summary.json` | Raw aggregate run counters. |
-| `review.jsonl` & `previews/` | Flagged pages/tables (OCR pages, sparse visuals, detected equations, replacement/PUA characters, tables, VLM captions, empty pages) with 1.25× PNG renders for verification. |
-| `visual_assets.jsonl` & `visual_assets/` | Saved page renders (`pdf_page`) and notebook embedded PNG/JPEG/SVG outputs (`notebook_output`). |
-| `lm_train.jsonl`, `lm_validation.jsonl`, `lm_test.jsonl` | Deduplicated student-approved native passages ≥ 35 words (excludes `ocr` and `cell_output`). |
+| `review.jsonl` & `previews/` | Flagged items (OCR pages, sparse visuals, detected equations, replacement/PUA characters, tables, missing vision descriptions, empty pages) with `1.25×` PNG renders (`150 DPI` when vision succeeds, plus notebook PNG/JPEG output previews when `--vision != off`). |
+| `visual_assets.jsonl` & `visual_assets/` | Saved `150 DPI` PDF page renders (`pdf_page`), embedded image crops (`pdf_image_crop`) with `bbox`, `nearby_text`, and `related_text_ids`, and notebook `png`/`jpg`/`svg` outputs (`notebook_output`). |
+| `lm_train.jsonl`, `lm_validation.jsonl`, `lm_test.jsonl` | Deduplicated student-approved native/markdown/code passages ≥ 35 words (excludes `ocr`, `cell_output`, `table`, and `vision`). |
 | `annotation_candidates.jsonl` | On full `data/raw` runs only: pairs numbered exercises between `Tutorials/TutoN.pdf` and `Tutorials/solutions/Tuto N...pdf` for human rubric annotation. |
 | `changes.json` & `source_cache/` | List of deleted sources since previous snapshot and cached per-file extraction artifacts for `--incremental`. |
 
-### 5.4 Inspecting Outputs & Approving Vision Descriptions (`review_vision`)
+### 5.4 Inspecting Outputs & Optionally Reviewing Vision Descriptions (`review_vision`)
 
-> **Important:** `method == "vision"` records start with `review_status: "unverified"` and are **excluded from student retrieval** (both `index_course` and `search_course build-lexical`) until manually checked and approved. On CPU, multi-page slide decks with decorative vector shapes on every page can take many minutes per document — slice single pages first for fast testing, or run full-deck vision on Kaggle GPU.
+> **Important:** `method == "vision"` records start with `review_status: "unverified"` (prefixed `"Visual description (model generated; unverified): "`) and **are automatically indexed** into `course.sqlite`, Qdrant (`index_course`), and `lexical.sqlite` (`search_course build-lexical`) whenever `audience == "student"`. Because small VLMs can misread graph edges/weights or truncate at `256` tokens, inspect `records.jsonl` against `previews/` and use `review_vision` to correct inaccurate captions. On CPU, multi-page slide decks with decorative vector shapes on every page can take many minutes per document — slice single pages first for fast testing, or run full-deck vision on Kaggle/HPC GPU.
 
 Run `course_corpus` with `--vision visual --vision-backend llama`:
 
@@ -244,13 +244,13 @@ cat "$OUT/current/quality_report.json"
 .venv/bin/python -c 'import json,sys; [print("="*50, "\nID:", r["id"], "\nPage:", r["location"], "| Status:", r.get("review_status"), "\nPreview:", r.get("preview"), "\n", r["text"]) for r in map(json.loads, open(sys.argv[1])) if r.get("method")=="vision"]' "$OUT/current/records.jsonl"
 ```
 
-Compare each caption against its PNG under `$OUT/current/previews/` (small VLMs frequently swap graph edges/weights or truncate at `256` tokens), then write an approved `records.jsonl` via [`review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py) (use a new `--output` path on each subsequent approval):
+Compare each caption against its PNG under `$OUT/current/previews/`, then write a corrected `records.jsonl` (setting `review_status: "approved"` and prefix `"Visual description (human reviewed): "`) via [`review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py) (use a new `--output` path on each subsequent correction):
 
 ```sh
 .venv/bin/python -m rag_ingestion.preprocessing.review_vision "$OUT/current/records.jsonl" --id 'RECORD_ID' --text 'Your manually verified description.' --output "$OUT/reviewed/records.jsonl"
 ```
 
-Pass `"$OUT/reviewed"` to `index_course` and `"$OUT/reviewed/records.jsonl"` to `search_course build-lexical`.
+Pass `"$OUT/reviewed"` to `index_course` and `"$OUT/reviewed/records.jsonl"` to `search_course build-lexical` to build a new Qdrant + SQLite snapshot with the updated captions (without modifying the original snapshot).
 
 ---
 
@@ -303,7 +303,7 @@ npm run dev
 
 ### 7.1 Index into Qdrant + Build Snapshot-Matched Lexical Index
 
-`index_course` imports **only** `audience == "student"` records (and skips `method == "vision"` records unless `review_status == "approved"`). It refuses to overwrite an existing Qdrant collection, so use a fresh collection name per snapshot (pass `temp/reviewed-vision` or `$OUT/reviewed` instead of `data/preprocessing/outputs` when indexing approved vision descriptions):
+`index_course` imports **all** `audience == "student"` records (including `method == "vision"` records with `review_status == "unverified"` unless you have edited or excluded them in a reviewed `records.jsonl`). It refuses to overwrite an existing Qdrant collection, so use a fresh collection name per snapshot (pass `$OUT/reviewed` instead of `data/preprocessing/outputs` when indexing manually reviewed vision descriptions):
 
 ```sh
 # Choose a fresh collection name
@@ -443,7 +443,7 @@ GENERATOR_BACKEND=openai-compatible .venv/bin/python -m rag_ingestion.generation
 
 ## 8. Configuration & Environment Variables Reference
 
-Values are read from environment variables (and `.env` if `python-dotenv` is installed) in [`rag_ingestion/core/config.py`](../../rag_ingestion/core/config.py), [`course_chat.py`](../../rag_ingestion/generation/course_chat.py), [`generator.py`](../../rag_ingestion/generation/generator.py), and [`app/backend/core/config.py`](../../app/backend/core/config.py).
+Values are read from environment variables (and `.env` if `python-dotenv` is installed) in [`rag_ingestion/core/config.py`](../../rag_ingestion/core/config.py), [`course_chat.py`](../../rag_ingestion/generation/course_chat.py), [`generator.py`](../../rag_ingestion/generation/generator.py), and [`app/backend/core/config.py`](../../app/backend/core/config.py). Note that `app/backend/core/config.py` currently holds unused template fields (`EMBEDDING_MODEL`, `VECTOR_STORE_PATH`, `MODEL_PATH`, `DATABASE_URL`) while `POST /api/chat/` delegates directly to `course_chat`.
 
 | Variable | Default | Used By |
 |---|---|---|
@@ -453,16 +453,18 @@ Values are read from environment variables (and `.env` if `python-dotenv` is ins
 | `QDRANT_URL` | `http://localhost:6333` | `QdrantStore`, `index_course`, `search_course`, `vector_chat` |
 | `QDRANT_API_KEY` | `None` | `QdrantStore` |
 | `COLLECTION_NAME` | `rag_system_0` | `RAGPipeline` default collection |
-| `EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | `Embedder` & `index_course` |
-| `EMBEDDING_DEVICE` | auto (`cuda` if available else `cpu`) | `Embedder` |
+| `EMBEDDING_MODEL` | `BAAI/bge-base-en-v1.5` | `Embedder` (loaded at module import) & `index_course` |
+| `EMBEDDING_DEVICE` / `EMBEDDING_BATCH_SIZE` | auto (`cuda` if available else `cpu`) / `32` | `Embedder` |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | `reranker.py` |
-| `TOP_K_RETRIEVAL` / `FINAL_TOP_K` | `20` / `5` | `RAGPipeline` |
+| `TOP_K_RETRIEVAL` / `TOP_K_RERANK` / `FINAL_TOP_K` | `20` / `5` / `5` | `retriever.py`, `reranker.py`, `RAGPipeline` |
 | `MAX_CONTEXT_TOKENS` / `MAX_OUTPUT_TOKENS` | `4000` / `1024` | `ContextBuilder` / `Generator` |
 | `GENERATOR_BACKEND` | `ollama` (`ollama`, `openai-compatible`) | `RAGPipeline` / `vector_chat` |
-| `GENERATION_MODEL` / `TEMPERATURE` | `qwen3:8b` / `0.1` | `OllamaGenerator` / `Generator` |
-| `VISION_MODEL` / `OLLAMA_URL` | `qwen2.5vl:3b` / `http://127.0.0.1:11434` | `course_corpus --vision` (`ollama` backend; `llama` defaults to `local` at `http://127.0.0.1:18082`) & `figure_extractor` |
+| `GENERATION_MODEL` / `TEMPERATURE` / `GENERATION_TIMEOUT` | `qwen3:8b` / `0.1` / `120` | `OllamaGenerator` / `Generator` |
+| `ENABLE_THINKING` / `ENABLE_WARMUP` | `false` / `true` | `OllamaGenerator` / `RAGPipeline` |
+| `VISION_MODEL` / `OLLAMA_URL` | `qwen2.5vl:3b` / `http://localhost:11434` (`127.0.0.1:11434` in `course_corpus`) | `course_corpus --vision` (`ollama` backend; `llama` defaults to `local` at `http://127.0.0.1:18082`); `figure_extractor` reads `VISION_MODEL` via `ollama` (`OLLAMA_HOST`) |
+| `FIGURES_DIR` | `./data/figures` | Legacy `figure_extractor` (directory created at `config.py` import) |
 | `TESSDATA_PREFIX` | `.venv/share/tessdata` (if present) | `course_corpus` OCR |
-| `HF_HOME` | `~/.cache/huggingface` | Hugging Face model cache (`SentenceTransformer` / `CrossEncoder`) |
+| `HF_HOME` / `HF_HUB_OFFLINE` | `~/.cache/huggingface` / unset | Hugging Face model cache (`SentenceTransformer` / `CrossEncoder`); set `HF_HUB_OFFLINE=1` when using a local cache offline |
 
 ---
 
@@ -471,7 +473,14 @@ Values are read from environment variables (and `.env` if `python-dotenv` is ins
 ### Run Automated Tests
 
 ```sh
+# Fast ingestion, indexing, hybrid retrieval, and vision tests (mocked models, runs offline)
+.venv/bin/python -m pytest tests -q
+
+# Full suite including legacy unit tests (imports embedder_instance -> loads BAAI/bge-base-en-v1.5)
 .venv/bin/python -m pytest tests rag_ingestion/tests -q
+
+# Offline run against a local Hugging Face cache (e.g., /tmp/ai101-hybrid-model-cache):
+HF_HOME=/tmp/ai101-hybrid-model-cache HF_HUB_OFFLINE=1 .venv/bin/python -m pytest tests rag_ingestion/tests -q
 ```
 
 ### Common Troubleshooting
@@ -482,7 +491,7 @@ Values are read from environment variables (and `.env` if `python-dotenv` is ins
 | Connection refused on port `6333` | Qdrant is not running. Run `podman start ai101-qdrant` (Section 3.3). |
 | `ValueError: Collection already exists` | `index_course` never overwrites collections. Pick a new `--collection` name (and optionally `--reuse-collection OLD`). |
 | `ValueError: Qdrant results do not match the student lexical snapshot` | `lexical.sqlite` and Qdrant collection were built from different `records.jsonl` files. Rebuild both from the exact same `records.jsonl`. |
-| `ValueError: No student-approved records found` | You ran `course_corpus` on a restricted subfolder without `--student` (on a single file) or a custom `--policy`, or your snapshot contains only unapproved `vision` records. See Sections 4, 5.4, & 7.4. |
+| `ValueError: No student-approved records found` | No records in `records.jsonl` have `audience == "student"` (e.g., you ran `course_corpus` on a restricted subfolder without single-file `--student` or a custom `--policy`, or extraction yielded no text). See Sections 4 & 7.4. |
 | `ValueError: Expected exactly one matching vision record; found 0` | `review_vision` `--id` must match an exact `id` with `method == "vision"` in `records.jsonl` (not a placeholder string or text record ID). |
 | `course_corpus` processes all of `data/raw` unexpectedly | A line wrap or pasted newline split the command right after `course_corpus`, causing `source` to default to `data/raw`. Paste as one unwrapped line or use a zsh `args=(...)` array. |
 | `ValueError: No supported sources found` | Typo in file path (e.g., `lab1.pdf` instead of `'lab 1.pdf'`), so `course_corpus` checked it as an empty directory. |
