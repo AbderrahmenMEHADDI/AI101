@@ -51,7 +51,7 @@ evaluation/results/
 Thumbs.db
 
 # Data outputs (regenerable)
-# data/preprocessing/outputs/
+data/preprocessing/outputs/
 /temp/
 
 # Secrets & Environment variables
