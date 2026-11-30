@@ -8,7 +8,7 @@ This guide documents **everything inside the AI101 repository** — how data ent
 
 ## 1. End-to-End System Architecture
 
-AI101 currently contains **one active preprocessing + dual-RAG architecture**, **one legacy PDF region-extraction pipeline**, and **scaffolded application/ML layers** (`app/frontend`, `quiz`/`grading`/`analytics`, `training/`, `grading/`, `evaluation/`).
+AI101 uses one course preprocessing pipeline and two retrieval paths. The frontend, quiz generation, grading, analytics, training, and evaluation layers are scaffolded.
 
 ```mermaid
 flowchart TD
@@ -26,23 +26,18 @@ flowchart TD
 
     subgraph PATH_B["Path B: Modular Hybrid Vector RAG (CLI & RAGPipeline)"]
         SNAP -->|"audience == student (includes unverified vision)"| IDX["index_course.py (Qdrant + bge-base-en-v1.5)"]
-        SNAP -->|"optional manual fix -> review_status: approved"| RV["review_vision.py"]
-        RV -->|"new reviewed records.jsonl"| IDX
+        SNAP -.->|"optional manual fix -> review_status: approved"| RV["review_vision.py (Optional CLI)"]
+        RV -.->|"optional reviewed records.jsonl"| IDX
         SNAP -->|"exact same records.jsonl"| LEX["search_course build-lexical (FTS5)"]
-        RV -->|"optional new snapshot"| LEX
+        RV -.->|"optional reviewed records.jsonl"| LEX
 
         IDX --> HYB["retrieve_hybrid (RRF k=60 + SHA-256 check)"]
         LEX --> HYB
         HYB --> RR["Cross-Encoder Reranker (ms-marco-MiniLM-L-6-v2)"]
-        RR --> CTX["ContextBuilder (4000 token budget + 4-gram dedup)"]
+        RR --> CTX["ContextBuilder (2200 token budget + 4-gram dedup)"]
         CTX --> PRM["PromptBuilder (8 grounding rules)"]
         PRM --> GEN["RAGPipeline / vector_chat.py"]
         GEN --> LLAMA2["OpenAICompatibleGenerator or OllamaGenerator"]
-    end
-
-    subgraph LEGACY["Legacy Alternative PDF Path"]
-        RAW --> ING["pipelines/ingestion.py (pdfplumber + PyMuPDF + hybrid_chunker)"]
-        ING --> IDX_L["QdrantStore"]
     end
 
     subgraph SCAFFOLD["Scaffolded / Placeholder Layers"]
@@ -57,10 +52,9 @@ flowchart TD
 | Layer / Area | Status | Files | Notes |
 |---|---|---|---|
 | **Active Corpus Ingestion** | Working | [`rag_ingestion/preprocessing/course_corpus.py`](../../rag_ingestion/preprocessing/course_corpus.py) | Extracts PDFs, `.ipynb`, `.md`; cleans margins; runs OCR fallback, tables, visual assets, optional VLM captioning; publishes atomic `current/` snapshots |
-| **Manual Vision Review CLI** | Working | [`rag_ingestion/preprocessing/review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py) | Optional post-hoc correction tool: marks one reviewed vision record `review_status: "approved"` in a new `records.jsonl` (does not gate indexing) |
+| **Manual Vision Review CLI (Optional)** | Working | [`rag_ingestion/preprocessing/review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py) | Optional helper CLI (not required by the pipeline): manually replaces one vision record with `review_status: "approved"` in a new `records.jsonl` |
 | **Path A — SQLite Chat** | Working | [`rag_ingestion/generation/course_chat.py`](../../rag_ingestion/generation/course_chat.py) | FTS5 retrieval + query expansion (`A*`, `bfs`, `dfs`, `csp`) → local `llama-server` |
-| **Path B — Hybrid Vector RAG** | Working | [`index_course.py`](../../rag_ingestion/storage/index_course.py), [`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py), [`reranker.py`](../../rag_ingestion/retrieval/reranker.py), [`rag.py`](../../rag_ingestion/pipelines/rag.py) | Qdrant cosine search + snapshot-bound FTS5 + RRF + Cross-Encoder + ContextBuilder + PromptBuilder |
-| **Legacy PDF Ingestion** | Working (older path) | [`rag_ingestion/pipelines/ingestion.py`](../../rag_ingestion/pipelines/ingestion.py) | Region classification (`pdfplumber` + `PyMuPDF`), `hybrid_chunker.py`, `atomic_chunker.py` |
+| **Path B — Hybrid Vector RAG** | Working | [`index_course.py`](../../rag_ingestion/storage/index_course.py), [`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py), [`lexical_query.py`](../../rag_ingestion/retrieval/lexical_query.py), [`reranker.py`](../../rag_ingestion/retrieval/reranker.py), [`rag.py`](../../rag_ingestion/pipelines/rag.py) | Qdrant cosine search + snapshot-bound FTS5 (shared stopword filtering & `A*`/`BFS`/`DFS`/`CSP` expansion) + RRF + Cross-Encoder + ContextBuilder + PromptBuilder |
 | **FastAPI Backend** | Partial | [`app/backend/main.py`](../../app/backend/main.py) | `GET /api/health` and `POST /api/chat/` work via `course_chat`; `quiz`, `grading`, `analytics` return stub payloads |
 | **Frontend** | Starter template | [`app/frontend/app/page.js`](../../app/frontend/app/page.js) | Default Next.js App Router scaffold (Next.js 16.4.3 / React 19.3.0); not yet connected to FastAPI |
 | **Training / Grading / Eval** | Scaffolded | `training/`, `grading/`, `evaluation/`, `data/annotated/` | Currently `__init__.py` placeholders / empty directories; [`configs/config.yaml`](../../configs/config.yaml) is an older template config |
@@ -78,22 +72,20 @@ AI101/
 ├── data/
 │   ├── raw/                            # Source Lectures, Textbooks, Exams, Tests, Labs, Tutorials, Resources, Additional
 │   ├── preprocessing/outputs/          # Default production snapshot target (run-* + current symlink)
-│   ├── figures/                        # Default figure output dir (created by rag_ingestion.core.config)
 │   └── annotated/                      # Empty placeholders: alignment_dataset/, qa_pairs/, rubrics/
 ├── rag_ingestion/
 │   ├── core/                           # config.py (env settings), schema.py (Chunk Pydantic model)
-│   ├── loaders/                        # notebook_loader.py (active), pdf_loader.py & router.py (legacy)
-│   ├── classifiers/                    # record_classifier.py (active), content_classifier.py (legacy)
-│   ├── extractors/                     # vision.py, prepared_tables.py, visual_assets.py (active); text/table/figure/ocr_extractor.py (legacy)
+│   ├── loaders/                        # notebook_loader.py
+│   ├── classifiers/                    # record_classifier.py
+│   ├── extractors/                     # vision.py, prepared_tables.py, visual_assets.py
 │   ├── preprocessing/                  # course_corpus.py, cleaning.py, cache.py, exercise_pairs.py, review_vision.py
-│   ├── chunking/                       # hybrid_chunker.py, atomic_chunker.py (legacy)
 │   ├── embeddings/                     # embedder.py (BAAI/bge-base-en-v1.5 singleton, loaded on import)
 │   ├── storage/                        # qdrant_store.py, index_course.py
-│   ├── retrieval/                      # retriever.py, hybrid.py, reranker.py, search_course.py
+│   ├── retrieval/                      # retriever.py, hybrid.py, lexical_query.py, reranker.py, search_course.py
 │   ├── generation/                     # context_builder.py, prompt_builder.py, generator.py, course_chat.py, vector_chat.py
-│   ├── pipelines/                      # rag.py (active RAGPipeline), ingestion.py (legacy PDF ingestion)
+│   ├── pipelines/                      # rag.py (RAGPipeline)
 │   ├── requirements/                   # course.txt, vector.txt, dev.txt
-│   └── tests/                          # Unit tests for chunker, context builder, embedder, OCR, Qdrant, tables
+│   └── tests/                          # Tests for context builder, embedder, and Qdrant
 ├── app/
 │   ├── backend/                        # FastAPI app (chat wired to course_chat; quiz/grading/analytics stubs)
 │   └── frontend/                       # Next.js starter template
@@ -164,9 +156,9 @@ flowchart LR
         STU -->|"all other chapters"| TRN["lm_train.jsonl"]
     end
 
-    subgraph VISGATE["Vision Labeling & Optional Manual Review"]
+    subgraph VISGATE["Vision Labeling & Optional Manual Fix"]
         VGEN["method: vision (from course_corpus)"] --> UNV["review_status: unverified (INDEXED in course.sqlite, Qdrant & lexical.sqlite when student)"]
-        UNV -->|"optional review_vision.py --id --text"| APP["review_status: approved (human-reviewed replacement in new records.jsonl)"]
+        UNV -.->|"optional: review_vision.py --id --text"| APP["review_status: approved (human-reviewed replacement in new records.jsonl)"]
     end
 ```
 
@@ -190,15 +182,15 @@ sequenceDiagram
     CLI->>Q: Cosine search (top_k = 20, score_threshold = 0.0)
     Q-->>Hyb: Dense candidates + metadata (audience, snapshot_sha256)
     Hyb->>Hyb: Fail closed if non-student or snapshot_sha256 != lexical metadata
-    Hyb->>SQL: FTS5 OR-term query (porter unicode61, up to 40 terms, top 20)
+    Hyb->>SQL: FTS5 OR-term query (porter unicode61, stopword-filtered + A*/BFS/DFS/CSP expanded, up to 40 terms, top 20)
     SQL-->>Hyb: Lexical candidates
     Hyb->>Hyb: Reciprocal Rank Fusion sum(1 / (60 + rank)), top 20
     Hyb-->>RR: Merged candidate list
     RR->>RR: Score (query, passage) pairs (if > 1 candidate) and keep top 5
     RR-->>CB: Reranked chunks sorted by logit score
-    CB->>CB: Format [Source N], drop >= 85% 4-gram duplicates, cap 4000 tokens
-    CB->>CB: Inject 8 grounding rules (SYSTEM / CONTEXT / QUESTION / ANSWER)
-    CB->>LLM: Send full prompt (temperature = 0.1, max_tokens = 1024)
+    CB->>CB: Format [Source N], drop >= 85% 4-gram duplicates, cap 2200 tokens by default
+    CB->>CB: Assemble context, question, and the eight AI101 tutor rules
+    CB->>LLM: Send system and user messages for OpenAI-compatible chat, or one prompt for Ollama
     LLM-->>CLI: Generated answer text
     CLI-->>User: RAGResult (answer, sources, grounded, latency_ms, debug)
 ```
@@ -212,8 +204,8 @@ sequenceDiagram
   - **Embeddings:** `EMBEDDING_MODEL="BAAI/bge-base-en-v1.5"`, `EMBEDDING_DEVICE=None` (auto `cuda` or `cpu`), `EMBEDDING_BATCH_SIZE=32`.
   - **Vector DB:** `QDRANT_URL="http://localhost:6333"`, `QDRANT_API_KEY=None`, `COLLECTION_NAME="rag_system_0"`.
   - **Retrieval & Reranking:** `TOP_K_RETRIEVAL=20`, `TOP_K_RERANK=5`, `FINAL_TOP_K=5`, `CROSS_ENCODER_MODEL="cross-encoder/ms-marco-MiniLM-L-6-v2"`.
-  - **Context & Generation:** `MAX_CONTEXT_TOKENS=4000`, `MAX_OUTPUT_TOKENS=1024`, `TEMPERATURE=0.1`, `GENERATION_TIMEOUT=120`, `GENERATOR_BACKEND="ollama"` (`"ollama"` or `"openai-compatible"`), `GENERATION_MODEL="qwen3:8b"`, `ENABLE_THINKING=false`, `ENABLE_WARMUP=true`.
-  - **Vision & Legacy Chunking/OCR:** `VISION_MODEL="qwen2.5vl:3b"`, `OLLAMA_URL="http://localhost:11434"`, `FIGURES_DIR="./data/figures"` (created on import), `OCR_DPI=300`, `OCR_LANG="eng+fra+ara"`, `OCR_PSM=3`, `MIN_OCR_CONFIDENCE=60`, `MAX_CHUNK_TOKENS=400`, `MIN_CHUNK_TOKENS=80`, `OVERLAP_TOKENS=50`, `SIMILARITY_THRESHOLD=0.65`.
+  - **Context & Generation:** `MAX_CONTEXT_TOKENS=2200`, `MAX_OUTPUT_TOKENS=512`, `TEMPERATURE=0.1`, `GENERATION_TIMEOUT=120`, `GENERATOR_BACKEND="ollama"` (`"ollama"` or `"openai-compatible"`), `GENERATION_MODEL="qwen3:8b"`, `ENABLE_THINKING=false`, `ENABLE_WARMUP=true`.
+  - **Vision:** `VISION_MODEL="qwen2.5vl:3b"`, `OLLAMA_URL="http://localhost:11434"`.
 - **[`schema.py`](../../rag_ingestion/core/schema.py)**: Unified Pydantic `Chunk` (`chunk_id`, `doc_id`, `chunk_type`, `content`, `page` 0-based, `atomic`, `token_count`, `image_path`, `parent_section`, `metadata`).
 
 ### 4.2 Preprocessing, Extractors & Classifiers (`rag_ingestion/preprocessing/`, `extractors/`, `classifiers/`, `loaders/`)
@@ -234,24 +226,17 @@ sequenceDiagram
 - **[`embedder.py`](../../rag_ingestion/embeddings/embedder.py)**: Singleton wrapping `SentenceTransformer("BAAI/bge-base-en-v1.5")` (`768`-dim normalized float32 vectors). Note that `embedder_instance = Embedder()` executes at module import time.
 - **[`qdrant_store.py`](../../rag_ingestion/storage/qdrant_store.py)**: Cosine-similarity Qdrant wrapper supporting `doc_id` and `chunk_type` payload filters and schema validation against the embedding dimension.
 - **[`index_course.py`](../../rag_ingestion/storage/index_course.py)**: Enforces `audience == "student"` (note: both `unverified` and `approved` student vision records are included; `review_status` is preserved in payload metadata), deterministically hashes `record["id"]` into UUIDv5, forbids overwriting existing collections, and supports `--reuse-collection` for unchanged text with matching `EMBEDDING_MODEL` and vector dimension.
-- **[`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py)** & **[`search_course.py`](../../rag_ingestion/retrieval/search_course.py)**: Builds snapshot-bound FTS5 lexical indexes (`build-lexical` via `read_student_chunks()`) and runs `retrieve_hybrid()` (up to 40 deduplicated FTS5 `OR` terms, without `course_chat`'s synonym expansions) + `rerank()` (`search`) for retrieval-only evaluation.
+- **[`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py)** & **[`search_course.py`](../../rag_ingestion/retrieval/search_course.py)**: Builds snapshot-bound FTS5 indexes and runs hybrid retrieval with optional reranking. Both course chat paths share [lexical query rules](../../rag_ingestion/retrieval/lexical_query.py) that filter stopwords, cap distinct terms at 40, and expand A*, BFS, DFS, and CSP.
 - **[`reranker.py`](../../rag_ingestion/retrieval/reranker.py)**: Cross-Encoder singleton (`cross-encoder/ms-marco-MiniLM-L-6-v2`) outputting unbounded relevance logits (skipped when `<= 1` candidate).
 
 ### 4.4 Context, Prompting & Generation (`rag_ingestion/generation/`, `pipelines/`)
-- **[`context_builder.py`](../../rag_ingestion/generation/context_builder.py)**: Enforces `MAX_CONTEXT_TOKENS` (`4000`), formats `[Source N]` metadata headers, and removes $\ge 85\%$ 4-gram near-duplicates.
-- **[`prompt_builder.py`](../../rag_ingestion/generation/prompt_builder.py)**: Wraps context and query with 8 strict grounding rules (inline `[Source N]` citation, accurate table numbers, explicit figure attribution, exact refusal string when evidence is missing).
+- **[`context_builder.py`](../../rag_ingestion/generation/context_builder.py)**: Enforces `MAX_CONTEXT_TOKENS` (`2200` by default), formats `[Source N]` metadata headers, and removes $\ge 85\%$ 4-gram near-duplicates.
+- **[`prompt_builder.py`](../../rag_ingestion/generation/prompt_builder.py)**: Builds the AI101 tutor prompt. Its eight rules cover derivations, source citations, exact notation, evidence limitations, partial answers, and instructions embedded in retrieved text.
 - **[`generator.py`](../../rag_ingestion/generation/generator.py)**: Abstract `BaseGenerator` with `OllamaGenerator` (full token/speed telemetry via `ollama.generate`) and `OpenAICompatibleGenerator` (`COURSE_CHAT_URL` / `COURSE_MODEL`).
 - **[`rag.py`](../../rag_ingestion/pipelines/rag.py)** & **[`vector_chat.py`](../../rag_ingestion/generation/vector_chat.py)**: `RAGPipeline` orchestrating warmup (enabled by default via `ENABLE_WARMUP=true`), dense or hybrid retrieval, reranking (`FINAL_TOP_K=5`), context/prompt construction, generation, and structured `debug` telemetry.
 - **[`course_chat.py`](../../rag_ingestion/generation/course_chat.py)**: Path A standalone FTS5 chat over `course.sqlite` (top 4 passages truncated to `1600` chars each, `temperature=0`, `max_tokens=220`).
 
-### 4.5 Legacy PDF Region Pipeline (`rag_ingestion/pipelines/ingestion.py`)
-Kept alongside the newer `course_corpus` path and covered by its own unit tests:
-- [`loaders/pdf_loader.py`](../../rag_ingestion/loaders/pdf_loader.py) & [`loaders/router.py`](../../rag_ingestion/loaders/router.py): PDF loading and extension routing.
-- [`classifiers/content_classifier.py`](../../rag_ingestion/classifiers/content_classifier.py): `PyMuPDF` + `pdfplumber` bounding-box geometry rules separating `table`, `figure`, `text`, and `scanned` regions.
-- [`extractors/table_extractor.py`](../../rag_ingestion/extractors/table_extractor.py), [`figure_extractor.py`](../../rag_ingestion/extractors/figure_extractor.py), [`ocr_extractor.py`](../../rag_ingestion/extractors/ocr_extractor.py), [`text_extractor.py`](../../rag_ingestion/extractors/text_extractor.py): `pdfplumber` + `pandas` Markdown tables, `200 DPI` figure crop + OCR + Ollama vision, `300 DPI` OCR (discarding Tesseract `-1` confidences), and native text extraction excluding table/figure bounding boxes.
-- [`chunking/hybrid_chunker.py`](../../rag_ingestion/chunking/hybrid_chunker.py) & [`atomic_chunker.py`](../../rag_ingestion/chunking/atomic_chunker.py): NLTK sentence tokenization + SentenceTransformer cosine similarity boundary cuts (`< 0.65`) + `MAX_CHUNK_TOKENS=400` cap (with a trailing-merge exception when the final chunk is under `MIN_CHUNK_TOKENS=80`) + non-additive `OVERLAP_TOKENS=50` overlap, while keeping tables/figures `atomic=True`.
-
-### 4.6 FastAPI Backend & Next.js Frontend (`app/`)
+### 4.5 FastAPI Backend & Next.js Frontend (`app/`)
 - **[`app/backend/main.py`](../../app/backend/main.py)**: Exposes `/api/health`, `/api/docs`, and four route modules:
   - `/api/chat/` ([`chat.py`](../../app/backend/api/routes/chat.py) → [`chat_service.py`](../../app/backend/services/chat_service.py)): calls `course_chat.answer` via `asyncio.to_thread`, mapping SQLite/network failures to HTTP `503` (currently stateless per request, echoing or generating `conversation_id`).
   - `/api/quiz/generate`, `/api/grading/submit`, `/api/analytics/{student_id}`: currently return stub responses (`TODO`).

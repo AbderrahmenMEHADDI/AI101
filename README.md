@@ -10,6 +10,8 @@ Run the following steps from the repository root (`cd ~/AI101`). Copy **one comm
 
 For Kaggle, use [the full preprocessing notebook](notebooks/preprocessing/kaggle_full_preprocessing.ipynb). By default it clones the `Data_preprocessing` GitHub branch and uses its tracked `data/raw` files. You can optionally attach different raw data or an unpushed project checkout. The notebook includes extraction options, optional GPU vision processing, and downloadable outputs.
 
+If you already have the extracted `records.jsonl`, use the [Kaggle 20B question-answering notebook](notebooks/evaluation/kaggle_course_qa_20b.ipynb) to evaluate the full Path B hybrid pipeline with gpt-oss-20b.
+
 ### 1. Check the data and install dependencies
 
 Place the course documents under `data/raw/`, preserving the course folders such as `Lectures/`, `Labs/`, `Exams/` and `Textbooks/`. The builder reads PDF, Jupyter notebook and Markdown files recursively. It does not download missing course documents.
@@ -87,7 +89,7 @@ Try a separate sample first; this does not mark the exam as student-approved:
 
 Inspect `records.jsonl` for `method: vision`. The model can miss or invent graph labels, edges, and weights. For PDF pages it describes substantial embedded-image crops when found, otherwise the full page; vector drawings outside those crops can be missed. It also describes saved PNG/JPEG notebook outputs; SVG notebook outputs are preserved as assets but not described. A detected visual with no generated description is flagged in `review.jsonl`.
 
-All generated vision descriptions are automatically eligible for student search when their source is student-approved. They remain labelled **model generated; unverified**: no confidence threshold or accuracy guarantee is applied. If you choose to correct a description against the original, create a new records file with the corrected text (replace the ID and example text):
+All generated vision descriptions are automatically eligible for student search when their source is student-approved. They remain labelled **model generated; unverified**: no confidence threshold or accuracy guarantee is applied. Manual review with `review_vision` is **completely optional** and not required by the pipeline; if you choose to manually correct a description against the original, create a new records file with the corrected text (replace the ID and example text):
 
 ```bash
 .venv/bin/python -m rag_ingestion.preprocessing.review_vision temp/full-hybrid/current/records.jsonl --id 'RECORD_ID' --text 'The manually verified description.' --output temp/reviewed-vision/records.jsonl
@@ -166,7 +168,7 @@ To install the test dependencies and run the Python test suites:
 This step needs a compatible OpenAI-style local model server. On the workspace where these files are already installed, start it in a **second terminal**:
 
 ```bash
-.venv/local-rag/llama-b12776/llama-server -m .venv/local-rag/tutor.gguf --host 127.0.0.1 --port 18081 -c 4096 -t 4
+.venv/local-rag/llama-b12776/llama-server -m .venv/local-rag/vision/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf --no-mmproj --alias local --host 127.0.0.1 --port 18081 -c 4096 -t 4 -np 1
 ```
 
 Those paths are local to that workspace; on another machine supply a compatible llama-server and model, or configure `COURSE_CHAT_URL` and `COURSE_MODEL` for your server. Once it is ready, return to the first terminal, where `AI101_COLLECTION` is set:
@@ -285,14 +287,13 @@ End-to-end Retrieval-Augmented Generation (RAG) and document ingestion pipeline 
 
 ```
 rag_ingestion/
-├── chunking/        # Chunking strategies (semantic, sliding window, token-based)
-├── classifiers/     # Document & content classification
+├── classifiers/     # Course record classification
 ├── core/            # Shared configuration and chunk schema
 ├── embeddings/      # Embedding model wrappers & utilities
-├── extractors/      # Text, OCR, table, and figure extractors
+├── extractors/      # Table extraction, visual assets, and vision descriptions
 ├── generation/      # Context, generators, and chat commands
-├── loaders/         # PDF and notebook loaders
-├── pipelines/       # PDF ingestion and end-to-end RAG orchestration
+├── loaders/         # Notebook loader
+├── pipelines/       # End-to-end RAG orchestration
 ├── preprocessing/   # Corpus builder, cleaning, caching, and candidate pairing
 ├── requirements/    # Preparation and optional vector-search dependencies
 ├── retrieval/       # Hybrid search command, retrieval, and reranking
@@ -301,8 +302,7 @@ rag_ingestion/
 └── ...
 ```
 
-- **Loaders & Extractors** — Ingest raw course materials, extract text, tables, figures, and run OCR when needed.
-- **Chunking & Classification** — Clean, classify, and split documents into semantically coherent chunks with overlap.
+- **Course preprocessing** — `course_corpus.py` reads `data/raw/`, extracts text, tables, and visual assets, and uses OCR when needed. It cleans and splits text into passages and labels the resulting records.
 - **Embeddings & Storage** — Compute dense vector embeddings and index them in vector storage (Qdrant).
 - **Retrieval & Reranking** — Retrieve candidate chunks and rerank using cross-encoders for high-precision context.
 - **Generation** — Token-budgeted context construction and prompt generation for LLM response synthesis.
@@ -400,6 +400,8 @@ backend/
 ```
 
 **API Endpoints:**
+
+See the [API reference and planned endpoints](docs/api_docs/README.md) for current implementation status and proposed contracts. The interactive `/api/docs` page lists registered routes only.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|

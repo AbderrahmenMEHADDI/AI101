@@ -42,7 +42,7 @@ from ..storage.qdrant_store import QdrantStore
 from ..retrieval.retriever import retrieve, RetrievalResult
 from ..retrieval.reranker import rerank
 from ..generation.context_builder import ContextBuilder, BuiltContext
-from ..generation.prompt_builder import PromptBuilder
+from ..generation.prompt_builder import INSUFFICIENT_EVIDENCE, PromptBuilder
 from ..generation.generator import get_generator, BaseGenerator
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,7 @@ class SourceInfo:
     content: str
     image_path: Optional[str] = None
     location: Optional[str] = None
+    rank: Optional[int] = None
 
 
 @dataclass
@@ -220,7 +221,7 @@ class RAGPipeline:
 
         if not candidates:
             return RAGResult(
-                answer="No relevant content was found in the knowledge base for your question.",
+                answer=INSUFFICIENT_EVIDENCE,
                 grounded=False,
                 latency_ms=round((time.perf_counter() - t_start) * 1000, 1),
                 debug=debug,
@@ -279,7 +280,7 @@ class RAGPipeline:
         t0 = time.perf_counter()
         grounded = True
         try:
-            gen_res = self._generator.generate_with_metrics(prompt.full_prompt)
+            gen_res = self._generator.generate_from_prompt(prompt)
             answer_text = gen_res.text
             gen_ms = gen_res.duration_ms or ((time.perf_counter() - t0) * 1000)
 
@@ -312,6 +313,7 @@ class RAGPipeline:
                 content=src.content,
                 image_path=src.image_path,
                 location=src.location,
+                rank=src.rank,
             )
             for src in context.sources
         ]

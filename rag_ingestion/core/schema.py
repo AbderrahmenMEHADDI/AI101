@@ -27,7 +27,7 @@ class Chunk(BaseModel):
     content: str                          # the text that will be embedded
     page: int
     atomic: bool                          # True for table/figure, False for text
-    token_count: int = 0                  # populated by chunker/atomic_chunker
+    token_count: int = 0
     image_path: Optional[str] = None
     parent_section: Optional[str] = None
     metadata: Dict[str, Any] = Field(default_factory=dict)

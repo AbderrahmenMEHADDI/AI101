@@ -12,13 +12,11 @@ This guide documents every implemented part of the **AI101** platform as of its 
 |---|---|---|
 | **Preprocessing & Extraction** | **Working** | [`rag_ingestion/preprocessing/course_corpus.py`](../../rag_ingestion/preprocessing/course_corpus.py) extracts PDFs (native text, margin cleaning, Tesseract OCR, optional tables, page/crop renders, optional Ollama or `llama-server` vision), Jupyter notebooks (Markdown, code, and saved text outputs), and Markdown files, with incremental caching, quality reports, and optional manual vision correction via [`review_vision.py`](../../rag_ingestion/preprocessing/review_vision.py). |
 | **Local SQLite Chat** | **Working** | [`rag_ingestion/generation/course_chat.py`](../../rag_ingestion/generation/course_chat.py) retrieves passages from FTS5 `course.sqlite` and generates answers via an OpenAI-compatible `llama-server`. |
-| **Hybrid Vector + Lexical RAG** | **Working** | [`index_course.py`](../../rag_ingestion/storage/index_course.py), [`search_course.py`](../../rag_ingestion/retrieval/search_course.py), [`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py), [`reranker.py`](../../rag_ingestion/retrieval/reranker.py), and [`vector_chat.py`](../../rag_ingestion/generation/vector_chat.py) combine Qdrant dense search (`BAAI/bge-base-en-v1.5`), SQLite FTS5 lexical search, Reciprocal Rank Fusion (RRF), Cross-Encoder reranking (`cross-encoder/ms-marco-MiniLM-L-6-v2`), and LLM generation. |
+| **Hybrid Vector + Lexical RAG** | **Working** | [`index_course.py`](../../rag_ingestion/storage/index_course.py), [`search_course.py`](../../rag_ingestion/retrieval/search_course.py), [`hybrid.py`](../../rag_ingestion/retrieval/hybrid.py), [`lexical_query.py`](../../rag_ingestion/retrieval/lexical_query.py), [`reranker.py`](../../rag_ingestion/retrieval/reranker.py), and [`vector_chat.py`](../../rag_ingestion/generation/vector_chat.py) combine Qdrant dense search (`BAAI/bge-base-en-v1.5`), SQLite FTS5 lexical search (with shared stopword filtering and `A*`/`BFS`/`DFS`/`CSP` query expansion), Reciprocal Rank Fusion (RRF), Cross-Encoder reranking (`cross-encoder/ms-marco-MiniLM-L-6-v2`), and LLM generation. |
 | **FastAPI Backend** | **Partial** | `GET /api/health` and `POST /api/chat/` are wired to [`course_chat.py`](../../rag_ingestion/generation/course_chat.py). `/api/quiz/generate`, `/api/grading/submit`, and `/api/analytics/{student_id}` currently return placeholder responses. |
 | **Automated Tests** | **Working** | Unit/integration test suites in [`tests/`](../../tests) and [`rag_ingestion/tests/`](../../rag_ingestion/tests). |
 | **Frontend (`app/frontend`)** | **Starter Template** | Default Next.js App Router scaffold (`app/frontend/app/page.js`); not yet wired to the backend API. |
 | **Training / Grading / Evaluation** | **Scaffolded** | Directories in `training/`, `grading/`, and `evaluation/` currently contain package placeholders (`__init__.py`) and `.gitkeep` folders; `configs/config.yaml` is an older template config. |
-
-> **Legacy vs. Active Ingestion Path:** [`rag_ingestion/pipelines/ingestion.py`](../../rag_ingestion/pipelines/ingestion.py) provides an older PDF region-classification (`pdfplumber`) ingestion flow. The active course workflow uses **`course_corpus` → `index_course`**.
 
 ---
 
@@ -39,11 +37,11 @@ flowchart TD
 
     %% Path B: Modular Vector / Hybrid RAG
     SNAP -->|"audience == student (includes unverified vision)"| IDX["rag_ingestion.storage.index_course"]
-    SNAP -->|"optional manual fix -> review_status == approved"| RV["rag_ingestion.preprocessing.review_vision"]
-    RV -->|"new reviewed records.jsonl"| IDX
+    SNAP -.->|"optional manual fix -> review_status == approved"| RV["rag_ingestion.preprocessing.review_vision (Optional CLI)"]
+    RV -.->|"optional reviewed records.jsonl"| IDX
     IDX --> QDRANT["Qdrant Collection (BAAI/bge-base-en-v1.5)"]
     SNAP -->|"audience == student (includes unverified vision)"| LEX["search_course build-lexical"]
-    RV -->|"optional new snapshot"| LEX
+    RV -.->|"optional reviewed records.jsonl"| LEX
     LEX --> LEXDB["Snapshot-bound lexical.sqlite"]
 
     QDRANT --> HYB["retrieve_hybrid (RRF k=60 + SHA-256 check)"]
@@ -81,7 +79,7 @@ python3 -m venv .venv
 # 2a. Minimal: local preprocessing + SQLite course_chat only (PyMuPDF)
 .venv/bin/python -m pip install -r rag_ingestion/requirements/course.txt
 
-# 2b. Full RAG + Vector + Hybrid search (includes course.txt, qdrant-client, sentence-transformers, pytesseract, pdfplumber, etc.)
+# 2b. Full RAG and hybrid search (includes course.txt, qdrant-client, and sentence-transformers)
 .venv/bin/python -m pip install -r rag_ingestion/requirements/vector.txt
 
 # 2c. Add pytest for running the test suites
@@ -97,12 +95,16 @@ For OCR on sparse scanned PDF pages, ensure English Tesseract data (`eng.trained
 
 Both `course_chat` and `vector_chat` (with `GENERATOR_BACKEND=openai-compatible`) call an OpenAI-compatible endpoint defaulting to `http://127.0.0.1:18081/v1/chat/completions`.
 
-In this workspace, `llama.cpp` (`b12776`) and `Qwen2.5-0.5B-Instruct Q4_K_M` (`tutor.gguf`) are located under `.venv/local-rag/`:
+This workspace uses the local Qwen2.5-VL-3B-Instruct Q4_K_M weights for chat. Run them in text mode with the installed llama.cpp build:
 
 ```sh
 # Run in a dedicated terminal
-.venv/local-rag/llama-b12776/llama-server -m .venv/local-rag/tutor.gguf --host 127.0.0.1 --port 18081 -c 4096 -t 4
+.venv/local-rag/llama-b12776/llama-server -m .venv/local-rag/vision/Qwen2.5-VL-3B-Instruct-Q4_K_M.gguf --no-mmproj --alias local --host 127.0.0.1 --port 18081 -c 4096 -t 4 -np 1
 ```
+
+To use the smaller Qwen2.5-0.5B-Instruct model again, set `-m .venv/local-rag/tutor.gguf` in the same command.
+
+The [Kaggle 20B question-answering notebook](../../notebooks/evaluation/kaggle_course_qa_20b.ipynb) runs full Path B on `records.jsonl`, with persistent on-disk Qdrant and SQLite indexes saved under `ai101-qa/indexes/` (reused across reruns or attached datasets), reranking, and gpt-oss-20b on a GPU. Attach the current AI101 source bundle or checkout as a private input.
 
 To use a different local or remote OpenAI-compatible endpoint (e.g., a larger model hosted via tunnel), export:
 
@@ -224,9 +226,9 @@ Each successful run writes an immutable `run-*` directory and atomically updates
 | `annotation_candidates.jsonl` | On full `data/raw` runs only: pairs numbered exercises between `Tutorials/TutoN.pdf` and `Tutorials/solutions/Tuto N...pdf` for human rubric annotation. |
 | `changes.json` & `source_cache/` | List of deleted sources since previous snapshot and cached per-file extraction artifacts for `--incremental`. |
 
-### 5.4 Inspecting Outputs & Optionally Reviewing Vision Descriptions (`review_vision`)
+### 5.4 Optional: Inspecting Outputs & Manually Fixing Vision Descriptions (`review_vision`)
 
-> **Important:** `method == "vision"` records start with `review_status: "unverified"` (prefixed `"Visual description (model generated; unverified): "`) and **are automatically indexed** into `course.sqlite`, Qdrant (`index_course`), and `lexical.sqlite` (`search_course build-lexical`) whenever `audience == "student"`. Because small VLMs can misread graph edges/weights or truncate at `256` tokens, inspect `records.jsonl` against `previews/` and use `review_vision` to correct inaccurate captions. On CPU, multi-page slide decks with decorative vector shapes on every page can take many minutes per document — slice single pages first for fast testing, or run full-deck vision on Kaggle/HPC GPU.
+> **Optional step:** `method == "vision"` records start with `review_status: "unverified"` (prefixed `"Visual description (model generated; unverified): "`) and **are automatically indexed** into `course.sqlite`, Qdrant (`index_course`), and `lexical.sqlite` (`search_course build-lexical`) whenever `audience == "student"`. You do **not** need to run `review_vision` for the pipeline to work. Because small VLMs can misread graph edges/weights or truncate at `256` tokens, you can optionally inspect `records.jsonl` against `previews/` and use `review_vision` to manually correct inaccurate captions. On CPU, multi-page slide decks with decorative vector shapes on every page can take many minutes per document — slice single pages first for fast testing, or run full-deck vision on Kaggle/HPC GPU.
 
 Run `course_corpus` with `--vision visual --vision-backend llama`:
 
@@ -362,6 +364,8 @@ GENERATOR_BACKEND=openai-compatible .venv/bin/python -m rag_ingestion.generation
   --collection "$AI101_COLLECTION"
 ```
 
+Path B defaults to 2,200 retrieved context tokens and up to 512 generated tokens to reduce CPU inference work. Set `MAX_CONTEXT_TOKENS` and `MAX_OUTPUT_TOKENS` before starting `vector_chat` to tune either budget for your model. A smaller context budget can exclude passages, and a smaller output budget can cut off longer answers.
+
 > **Interpreting `vector_chat` JSON output:**
 > - `sources[].score` is the Cross-Encoder **logit** (`ms-marco-MiniLM-L-6-v2`), not a `0..1` cosine similarity (positive = stronger match; negative = weaker match).
 > - `grounded: true` only indicates the LLM request succeeded with retrieved context, not that facts/numbers were verified.
@@ -457,12 +461,11 @@ Values are read from environment variables (and `.env` if `python-dotenv` is ins
 | `EMBEDDING_DEVICE` / `EMBEDDING_BATCH_SIZE` | auto (`cuda` if available else `cpu`) / `32` | `Embedder` |
 | `CROSS_ENCODER_MODEL` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | `reranker.py` |
 | `TOP_K_RETRIEVAL` / `TOP_K_RERANK` / `FINAL_TOP_K` | `20` / `5` / `5` | `retriever.py`, `reranker.py`, `RAGPipeline` |
-| `MAX_CONTEXT_TOKENS` / `MAX_OUTPUT_TOKENS` | `4000` / `1024` | `ContextBuilder` / `Generator` |
+| `MAX_CONTEXT_TOKENS` / `MAX_OUTPUT_TOKENS` | `2200` / `512` | `ContextBuilder` / `Generator` |
 | `GENERATOR_BACKEND` | `ollama` (`ollama`, `openai-compatible`) | `RAGPipeline` / `vector_chat` |
 | `GENERATION_MODEL` / `TEMPERATURE` / `GENERATION_TIMEOUT` | `qwen3:8b` / `0.1` / `120` | `OllamaGenerator` / `Generator` |
 | `ENABLE_THINKING` / `ENABLE_WARMUP` | `false` / `true` | `OllamaGenerator` / `RAGPipeline` |
-| `VISION_MODEL` / `OLLAMA_URL` | `qwen2.5vl:3b` / `http://localhost:11434` (`127.0.0.1:11434` in `course_corpus`) | `course_corpus --vision` (`ollama` backend; `llama` defaults to `local` at `http://127.0.0.1:18082`); `figure_extractor` reads `VISION_MODEL` via `ollama` (`OLLAMA_HOST`) |
-| `FIGURES_DIR` | `./data/figures` | Legacy `figure_extractor` (directory created at `config.py` import) |
+| `VISION_MODEL` / `OLLAMA_URL` | `qwen2.5vl:3b` / `http://localhost:11434` (`127.0.0.1:11434` in `course_corpus`) | `course_corpus --vision` with the Ollama backend. The `llama` backend defaults to `local` at `http://127.0.0.1:18082`. |
 | `TESSDATA_PREFIX` | `.venv/share/tessdata` (if present) | `course_corpus` OCR |
 | `HF_HOME` / `HF_HUB_OFFLINE` | `~/.cache/huggingface` / unset | Hugging Face model cache (`SentenceTransformer` / `CrossEncoder`); set `HF_HUB_OFFLINE=1` when using a local cache offline |
 
@@ -476,7 +479,7 @@ Values are read from environment variables (and `.env` if `python-dotenv` is ins
 # Fast ingestion, indexing, hybrid retrieval, and vision tests (mocked models, runs offline)
 .venv/bin/python -m pytest tests -q
 
-# Full suite including legacy unit tests (imports embedder_instance -> loads BAAI/bge-base-en-v1.5)
+# Full suite, including tests that load BAAI/bge-base-en-v1.5
 .venv/bin/python -m pytest tests rag_ingestion/tests -q
 
 # Offline run against a local Hugging Face cache (e.g., /tmp/ai101-hybrid-model-cache):

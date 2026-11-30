@@ -25,12 +25,14 @@ Usage
 import logging
 import json
 import os
+import time
 from urllib.request import Request, urlopen
 from abc import ABC, abstractmethod
 from typing import Dict, Any, List, Optional
 
 from ..core import config
 from ..retrieval.retriever import RetrievalResult
+from .prompt_builder import BuiltPrompt
 
 logger = logging.getLogger(__name__)
 
@@ -66,11 +68,14 @@ class BaseGenerator(ABC):
 
     def generate_with_metrics(self, prompt: str) -> GenerationResult:
         """Generate text response and return structured GenerationResult with telemetry."""
-        import time
         t0 = time.perf_counter()
         text = self.generate(prompt)
         duration_ms = (time.perf_counter() - t0) * 1000
         return GenerationResult(text=text, duration_ms=duration_ms)
+
+    def generate_from_prompt(self, prompt: BuiltPrompt) -> GenerationResult:
+        """Generate from a built prompt using this backend's prompt format."""
+        return self.generate_with_metrics(prompt.full_prompt)
 
     @property
     @abstractmethod
@@ -87,10 +92,22 @@ class OpenAICompatibleGenerator(BaseGenerator):
         return os.getenv("COURSE_MODEL", "local")
 
     def generate(self, prompt: str) -> str:
+        return self._generate([{"role": "user", "content": prompt}])
+
+    def generate_from_prompt(self, prompt: BuiltPrompt) -> GenerationResult:
+        messages = [
+            {"role": "system", "content": prompt.system.strip()},
+            {"role": "user", "content": f"CONTEXT:\n{prompt.context}\n\nQUESTION:\n{prompt.question}"},
+        ]
+        start = time.perf_counter()
+        text = self._generate(messages)
+        return GenerationResult(text=text, duration_ms=(time.perf_counter() - start) * 1000)
+
+    def _generate(self, messages: list[dict[str, str]]) -> str:
         url = os.getenv("COURSE_CHAT_URL", "http://127.0.0.1:18081/v1/chat/completions")
         payload = {"model": self.model_name, "temperature": config.TEMPERATURE,
                    "max_tokens": config.MAX_OUTPUT_TOKENS,
-                   "messages": [{"role": "user", "content": prompt}]}
+                   "messages": messages}
         request = Request(url, data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
         with urlopen(request, timeout=config.GENERATION_TIMEOUT) as response:
             result = json.load(response)["choices"][0]["message"]["content"].strip()
@@ -127,7 +144,6 @@ class OllamaGenerator(BaseGenerator):
         return res.text
 
     def generate_with_metrics(self, prompt: str) -> GenerationResult:
-        import time
         try:
             import ollama  # noqa: PLC0415
         except ImportError as exc:
@@ -253,7 +269,7 @@ def generate_answer(
 
     try:
         gen = get_generator()
-        answer = gen.generate(prompt.full_prompt)
+        answer = gen.generate_from_prompt(prompt).text
         return {
             "answer": answer,
             "sources": sources,

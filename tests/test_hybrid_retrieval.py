@@ -10,6 +10,29 @@ from rag_ingestion.retrieval.hybrid import build_lexical_index, lexical_search, 
 
 
 class HybridRetrievalTest(unittest.TestCase):
+    def test_lexical_query_filters_stopwords_and_expands_course_shortcuts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            records = root / "records.jsonl"
+            passages = {
+                "noise": "What is the purpose of this chapter?",
+                "astar": "Astar uses an admissible heuristic",
+                "bfs": "Breadth first search uses a queue",
+                "dfs": "Depth first search uses a stack",
+                "csp": "Constraint satisfaction problems involve variables",
+            }
+            rows = [dict(id=name, source=f"{name}.pdf", location="page 1", audience="student", text=content)
+                    for name, content in passages.items()]
+            records.write_text("\n".join(json.dumps(row) for row in rows))
+            index = root / "lexical.sqlite"
+            build_lexical_index(records, index, "test")
+
+            self.assertEqual(lexical_search("What is the?", index, "test"), [])
+            for shortcut, source in {"A*": "astar", "A∗": "astar", "BFS": "bfs", "DFS": "dfs", "CSP": "csp"}.items():
+                with self.subTest(shortcut=shortcut):
+                    hits = lexical_search(f"What is the {shortcut}?", index, "test")
+                    self.assertEqual([hit["doc_id"] for hit in hits], [f"{source}.pdf"])
+
     def test_hybrid_retrieves_same_snapshot_and_rejects_mismatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

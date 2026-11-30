@@ -1,13 +1,13 @@
 """Build a student-only lexical index and fuse it with Qdrant rankings."""
 import hashlib
 import os
-import re
 import sqlite3
 import tempfile
 from contextlib import closing
 from pathlib import Path
 
 from ..storage.index_course import read_student_chunks
+from .lexical_query import build_fts_query
 
 
 def file_digest(path):
@@ -65,10 +65,9 @@ def lexical_search(question, index_path, collection, limit=20, records=None, doc
             raise ValueError("Lexical index belongs to a different Qdrant collection")
         if records is not None and metadata.get("records_sha256") != file_digest(records):
             raise ValueError("Lexical index does not match the specified records snapshot")
-        terms = list(dict.fromkeys(re.findall(r"\w+", question.casefold())))[:40]
-        if not terms:
+        expression = build_fts_query(question)
+        if not expression:
             return []
-        expression = " OR ".join(f'"{term}"' for term in terms)
         sql = "SELECT chunk_id,doc_id,location,content_type,method,chunk_type,content FROM passages WHERE passages MATCH ?"
         params = [expression]
         if doc_id_filter is not None:

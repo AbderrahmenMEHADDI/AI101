@@ -2,27 +2,19 @@
 import argparse
 import json
 import os
-import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from ..preprocessing.course_corpus import OUTPUT
-
-STOP = set("a an the is are am was were do does did how what which who why of for to in on and or with me you i it its from as by at this that explain please my can could would should".split())
+from ..retrieval.lexical_query import build_fts_query
 
 
 def retrieve(question, directory):
-    query = re.sub(r"\ba\s*[*∗]", "astar heuristic evaluation", question.casefold())
-    terms = list(dict.fromkeys(t for t in re.findall(r"\w+", query) if t not in STOP))
-    expansions = {"bfs": '"breadth first"', "dfs": '"depth first"', "csp": '"constraint satisfaction"'}
-    if not terms:
+    expression = build_fts_query(question)
+    if not expression:
         return []
-    expression = " OR ".join(f'"{term}"' for term in terms[:40])
-    for term in terms[:40]:
-        if term in expansions:
-            expression += " OR " + expansions[term]
     database = (Path(directory) / "current/course.sqlite").resolve()
     with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         return db.execute("SELECT text, source, location FROM passages WHERE passages MATCH ? ORDER BY rank LIMIT 4",
