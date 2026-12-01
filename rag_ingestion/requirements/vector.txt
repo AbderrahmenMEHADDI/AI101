@@ -1,0 +1,9 @@
+# Optional dependencies for the modular semantic retrieval pipeline.
+-r course.txt
+pydantic>=2.5
+numpy>=1.24
+sentence-transformers>=2.2
+qdrant-client>=1.9
+httpx>=0.25
+tiktoken>=0.7
+python-dotenv>=1.0

@@ -1,0 +1,2 @@
+-r vector.txt
+pytest>=8

@@ -1,0 +1,23 @@
+{
+  "files_extracted": 75,
+  "files_added": 75,
+  "units": 3631,
+  "pages": 3405,
+  "visual_pages": 2629,
+  "review": 0,
+  "vision_missing": 1988,
+  "records": 5668,
+  "ocr_pages": 97,
+  "equation_pages": 1178,
+  "vision": 641,
+  "visual_assets": 3499,
+  "files": 75,
+  "tables": 84,
+  "empty_units": 29,
+  "indexed": 2029,
+  "lm_train": 1246,
+  "lm_validation": 117,
+  "lm_test": 97,
+  "files_deleted": 0,
+  "annotation_candidates": 26
+}

@@ -1,0 +1,48 @@
+{
+  "status": "complete",
+  "counts": {
+    "files_extracted": 75,
+    "files_added": 75,
+    "units": 3631,
+    "pages": 3405,
+    "visual_pages": 2629,
+    "review": 0,
+    "vision_missing": 1988,
+    "records": 5668,
+    "ocr_pages": 97,
+    "equation_pages": 1178,
+    "vision": 641,
+    "visual_assets": 3499,
+    "files": 75,
+    "tables": 84,
+    "empty_units": 29,
+    "indexed": 2029,
+    "lm_train": 1246,
+    "lm_validation": 117,
+    "lm_test": 97,
+    "files_deleted": 0,
+    "annotation_candidates": 26
+  },
+  "content_types": {
+    "text": 4575,
+    "ocr_text": 101,
+    "visual_description": 641,
+    "table": 84,
+    "notebook_text": 175,
+    "code": 61,
+    "notebook_output": 31
+  },
+  "review_reasons": {},
+  "short_records_under_10_words": 206,
+  "duplicate_normalized_records": 138,
+  "changes": {
+    "deleted": []
+  },
+  "review_file": "review.jsonl",
+  "source_manifest": "manifest.jsonl",
+  "accepted_table_reviews": 84,
+  "accepted_table_reviews_file": "accepted_table_reviews.jsonl",
+  "accepted_remaining_reviews": 4830,
+  "accepted_remaining_reviews_file": "accepted_reviews.jsonl",
+  "accepted_reviews_without_matching_record": 31
+}
