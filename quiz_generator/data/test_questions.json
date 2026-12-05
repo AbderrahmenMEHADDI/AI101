@@ -1,0 +1,720 @@
+{
+  "source_chunks": [
+    {
+      "chunk_id": "c3p14",
+      "doc_id": "Lectures/chapter 3.pdf",
+      "location": "page 14",
+      "text": "Breadth-first search expands the shallowest node first. It uses a FIFO queue as its frontier. Breadth-first search is complete when the branching factor is finite. It finds the shallowest solution."
+    },
+    {
+      "chunk_id": "c3p16",
+      "doc_id": "Lectures/chapter 3.pdf",
+      "location": "page 16",
+      "text": "Depth-first search uses a LIFO stack for its frontier. It goes deep first and can return a deeper solution than breadth-first search. Depth-first search is not guaranteed to find the shallowest solution."
+    },
+    {
+      "chunk_id": "c3p22",
+      "doc_id": "Lectures/chapter 3.pdf",
+      "location": "page 22",
+      "text": "A star search orders the frontier by f(n) = g(n) + h(n). An admissible heuristic never overestimates the true cost. A consistent heuristic is also admissible. Uniform-cost search expands the node with the lowest path cost g(n). Greedy best-first search uses only the heuristic h(n)."
+    },
+    {
+      "chunk_id": "c2p4",
+      "doc_id": "Lectures/chapter 2.pdf",
+      "location": "page 4",
+      "text": "A rational agent selects the action that maximizes expected performance. The PEAS description names Performance, Environment, Actuators and Sensors."
+    }
+  ],
+  "valid_quiz": {
+    "quiz_id": "quiz_handchecked_001",
+    "chapters": [
+      2,
+      3
+    ],
+    "difficulty": "medium",
+    "warnings": [],
+    "generation_info": {
+      "model": "hand-checked",
+      "created_at": "2026-12-04T00:00:00"
+    },
+    "questions": [
+      {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      },
+      {
+        "question_id": "q2",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Depth-first search uses which structure for its unexpanded nodes?",
+        "options": [
+          "A. A LIFO stack",
+          "B. A FIFO queue",
+          "C. A heuristic priority queue",
+          "D. A random sample of nodes"
+        ],
+        "answer": "A",
+        "explanation": "DFS goes deep first, so unexpanded nodes stay in a LIFO stack.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 16",
+            "chunk_id": "c3p16"
+          }
+        ]
+      },
+      {
+        "question_id": "q3",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "How does A star search rank nodes on its frontier?",
+        "options": [
+          "A. By depth only",
+          "B. By path cost g(n) only",
+          "C. By f(n) = g(n) + h(n)",
+          "D. By the order the nodes were generated"
+        ],
+        "answer": "C",
+        "explanation": "A star ranks nodes by f(n), the sum of path cost and the heuristic.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 22",
+            "chunk_id": "c3p22"
+          }
+        ]
+      },
+      {
+        "question_id": "q4",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which node does uniform-cost search expand next?",
+        "options": [
+          "A. The deepest generated node",
+          "B. The node with the lowest path cost g(n)",
+          "C. The node with the smallest heuristic value",
+          "D. Any unvisited neighbour chosen at random"
+        ],
+        "answer": "B",
+        "explanation": "Uniform-cost search always expands the node with the lowest path cost.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 22",
+            "chunk_id": "c3p22"
+          }
+        ]
+      },
+      {
+        "question_id": "q5",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "What does an admissible heuristic guarantee?",
+        "options": [
+          "A. It never overestimates the true cost to the goal",
+          "B. It always returns the exact true cost",
+          "C. It ignores the path cost g(n)",
+          "D. It makes depth-first search complete on infinite trees"
+        ],
+        "answer": "A",
+        "explanation": "An admissible heuristic never overestimates the true remaining cost.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 22",
+            "chunk_id": "c3p22"
+          }
+        ]
+      },
+      {
+        "question_id": "q6",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "When is breadth-first search complete?",
+        "options": [
+          "A. Only when every step cost is different",
+          "B. When the branching factor is finite",
+          "C. Only on trees that contain negative step costs",
+          "D. Only when the heuristic is consistent"
+        ],
+        "answer": "B",
+        "explanation": "With a finite branching factor, BFS reaches a solution at a finite depth.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      },
+      {
+        "question_id": "q7",
+        "type": "multiple_choice",
+        "chapter": 2,
+        "topic": "Agents",
+        "difficulty": "medium",
+        "question": "What does a rational agent choose?",
+        "options": [
+          "A. The action that was tried most recently",
+          "B. Any action that changes the environment",
+          "C. The action that maximizes expected performance",
+          "D. A random legal action"
+        ],
+        "answer": "C",
+        "explanation": "A rational agent picks the action expected to do best on its performance measure.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 2.pdf",
+            "location": "page 4",
+            "chunk_id": "c2p4"
+          }
+        ]
+      },
+      {
+        "question_id": "q8",
+        "type": "true_false",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Depth-first search is guaranteed to find the shallowest solution.",
+        "options": [
+          "True",
+          "False"
+        ],
+        "answer": "False",
+        "explanation": "DFS goes deep first and can return a deeper solution than BFS.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 16",
+            "chunk_id": "c3p16"
+          }
+        ]
+      },
+      {
+        "question_id": "q9",
+        "type": "true_false",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "A consistent heuristic is also admissible.",
+        "options": [
+          "True",
+          "False"
+        ],
+        "answer": "True",
+        "explanation": "Consistency is a stronger condition, so a consistent heuristic is admissible.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 22",
+            "chunk_id": "c3p22"
+          }
+        ]
+      },
+      {
+        "question_id": "q10",
+        "type": "true_false",
+        "chapter": 2,
+        "topic": "Agents",
+        "difficulty": "medium",
+        "question": "The PEAS description names Performance, Environment, Actuators and Sensors.",
+        "options": [
+          "True",
+          "False"
+        ],
+        "answer": "True",
+        "explanation": "PEAS stands for Performance, Environment, Actuators and Sensors.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 2.pdf",
+            "location": "page 4",
+            "chunk_id": "c2p4"
+          }
+        ]
+      }
+    ]
+  },
+  "broken": [
+    {
+      "name": "missing_field",
+      "replace_index": 0,
+      "expected_codes": [
+        "MISSING_FIELD"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bad_type",
+      "replace_index": 0,
+      "expected_codes": [
+        "BAD_VALUE"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "short_answer",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "bad_difficulty",
+      "replace_index": 0,
+      "expected_codes": [
+        "BAD_VALUE"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "extreme",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "chapter_not_selected",
+      "replace_index": 0,
+      "expected_codes": [
+        "BAD_VALUE"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 9,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "too_few_options",
+      "replace_index": 0,
+      "expected_codes": [
+        "WRONG_OPTION_COUNT"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "too_many_options",
+      "replace_index": 0,
+      "expected_codes": [
+        "WRONG_OPTION_COUNT"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only",
+          "E. A linked list of goals"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "true_false_bad_options",
+      "replace_index": 7,
+      "expected_codes": [
+        "WRONG_OPTION_COUNT"
+      ],
+      "question": {
+        "question_id": "q8",
+        "type": "true_false",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Depth-first search is guaranteed to find the shallowest solution.",
+        "options": [
+          "False",
+          "True"
+        ],
+        "answer": "False",
+        "explanation": "DFS goes deep first and can return a deeper solution than BFS.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 16",
+            "chunk_id": "c3p16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "duplicate_options",
+      "replace_index": 0,
+      "expected_codes": [
+        "OPTIONS_NOT_DISTINCT"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A queue (FIFO)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "answer_not_in_options",
+      "replace_index": 0,
+      "expected_codes": [
+        "ANSWER_NOT_IN_OPTIONS"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "E",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "true_false_bad_answer",
+      "replace_index": 7,
+      "expected_codes": [
+        "ANSWER_NOT_IN_OPTIONS"
+      ],
+      "question": {
+        "question_id": "q8",
+        "type": "true_false",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Depth-first search is guaranteed to find the shallowest solution.",
+        "options": [
+          "True",
+          "False"
+        ],
+        "answer": "Maybe",
+        "explanation": "DFS goes deep first and can return a deeper solution than BFS.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 16",
+            "chunk_id": "c3p16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown_source",
+      "replace_index": 0,
+      "expected_codes": [
+        "UNKNOWN_SOURCE"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "missing-chunk"
+          }
+        ]
+      }
+    },
+    {
+      "name": "answer_not_in_sources",
+      "replace_index": 0,
+      "expected_codes": [
+        "ANSWER_NOT_IN_SOURCES"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Biology",
+        "difficulty": "medium",
+        "question": "Which pigment do plants use to capture light during photosynthesis?",
+        "options": [
+          "A. Chlorophyll",
+          "B. Hemoglobin",
+          "C. Insulin",
+          "D. Keratin"
+        ],
+        "answer": "A",
+        "explanation": "Broken on purpose: this fact is not in the cited lecture passage.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "exact_duplicate",
+      "replace_index": 3,
+      "expected_codes": [
+        "DUPLICATE_QUESTION"
+      ],
+      "question": {
+        "question_id": "q4",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier?",
+        "options": [
+          "A. The deepest generated node",
+          "B. The node with the lowest path cost g(n)",
+          "C. The node with the smallest heuristic value",
+          "D. Any unvisited neighbour chosen at random"
+        ],
+        "answer": "B",
+        "explanation": "Uniform-cost search always expands the node with the lowest path cost.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 22",
+            "chunk_id": "c3p22"
+          }
+        ]
+      }
+    },
+    {
+      "name": "near_duplicate",
+      "replace_index": 3,
+      "expected_codes": [
+        "DUPLICATE_QUESTION"
+      ],
+      "question": {
+        "question_id": "q4",
+        "type": "multiple_choice",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Which data structure does breadth-first search use for its frontier list?",
+        "options": [
+          "A. A stack (LIFO)",
+          "B. A queue (FIFO)",
+          "C. A priority queue ordered by f(n)",
+          "D. A hash set only"
+        ],
+        "answer": "B",
+        "explanation": "BFS expands the shallowest node first, so its frontier is a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong_type_mix",
+      "replace_index": 0,
+      "expected_codes": [
+        "WRONG_QUESTION_COUNT"
+      ],
+      "question": {
+        "question_id": "q1",
+        "type": "true_false",
+        "chapter": 3,
+        "topic": "Search",
+        "difficulty": "medium",
+        "question": "Breadth-first search uses a FIFO queue for its frontier.",
+        "options": [
+          "True",
+          "False"
+        ],
+        "answer": "True",
+        "explanation": "BFS keeps its frontier in a FIFO queue.",
+        "sources": [
+          {
+            "doc_id": "Lectures/chapter 3.pdf",
+            "location": "page 14",
+            "chunk_id": "c3p14"
+          }
+        ]
+      }
+    },
+    {
+      "name": "wrong_question_count",
+      "drop_last": true,
+      "expected_codes": [
+        "WRONG_QUESTION_COUNT"
+      ]
+    }
+  ]
+}
