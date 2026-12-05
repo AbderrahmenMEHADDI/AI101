@@ -1,0 +1,11 @@
+question_id,type,chapter,topic,labelled_difficulty,question,answer,correctness_1_to_5,clarity_1_to_5,distractor_quality_1_to_5,difficulty_agreement_yes_no,notes
+q1,multiple_choice,3,Search,medium,Which data structure does breadth-first search use for its frontier?,B,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q2,multiple_choice,3,Search,easy,Depth-first search uses which structure for its unexpanded nodes?,A,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q3,multiple_choice,3,Search,medium,How does A star search rank nodes on its frontier?,C,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q4,multiple_choice,3,Search,medium,Which node does uniform-cost search expand next?,B,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q5,multiple_choice,3,Search,easy,What does an admissible heuristic guarantee?,A,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q6,multiple_choice,3,Search,hard,When is breadth-first search complete?,B,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q7,multiple_choice,2,Agents,medium,What does a rational agent choose?,C,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q8,true_false,3,Search,easy,Depth-first search is guaranteed to find the shallowest solution.,False,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q9,true_false,3,Search,medium,A consistent heuristic is also admissible.,True,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
+q10,true_false,2,Agents,easy,"The PEAS description names Performance, Environment, Actuators and Sensors.",True,,,,,Hand-checked against the lecture notes. Rate 1 (poor) to 5 (good).
